@@ -1,0 +1,10 @@
+{
+  "service": "checkout-api",
+  "current_version": "v2.9.1",
+  "deployed": "2 days ago",
+  "last_7_days": { "p95_ms": 304, "error_rate_pct": 0.3, "availability_pct": 99.97 },
+  "slo": { "p95_ms": 500, "error_rate_pct": 1.0, "availability_pct": 99.9 },
+  "error_budget_left_pct": 72,
+  "change_freeze": false,
+  "open_incidents": 0
+}

@@ -1,0 +1,12 @@
+{
+  "service": "checkout-api",
+  "since_version": "v2.9.1",
+  "pull_requests": [
+    { "pr": "#4211", "title": "Apple Pay at checkout", "author": "k.osei", "area": "payments", "flag": "apple_pay_checkout (off by default)" },
+    { "pr": "#4208", "title": "Add orders.gift_message column", "author": "r.alvarez", "area": "database", "migration": "adds a nullable column and builds its index concurrently; old code keeps working" },
+    { "pr": "#4203", "title": "Retry card authorization once on gateway timeout", "author": "j.tan", "area": "payments" },
+    { "pr": "#4199", "title": "Cache shipping rates for 5 minutes", "author": "m.ito", "area": "performance" },
+    { "pr": "#4196", "title": "Fix rounding of multi-currency totals", "author": "k.osei", "area": "payments" },
+    { "pr": "#4190", "title": "Upgrade the HTTP client library", "author": "r.alvarez", "area": "dependencies" }
+  ]
+}

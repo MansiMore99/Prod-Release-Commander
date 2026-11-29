@@ -1,0 +1,6 @@
+rocketride==1.6.0
+temporalio==1.36.1
+fastapi==0.115.6
+uvicorn==0.32.1
+slack_sdk==3.48.0
+aiohttp==3.14.5

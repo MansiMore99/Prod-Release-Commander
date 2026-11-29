@@ -1,0 +1,12 @@
+{
+  "build": "checkout-api #1842 (main)",
+  "unit_tests": { "passed": 1284, "failed": 0, "skipped": 3 },
+  "integration_tests": { "passed": 212, "failed": 0 },
+  "coverage_pct": 82.4,
+  "security_scan": {
+    "critical": 0,
+    "high": 0,
+    "medium": 1,
+    "medium_findings": ["Dependency advisory in a test-only package; it does not ship in the production image"]
+  }
+}

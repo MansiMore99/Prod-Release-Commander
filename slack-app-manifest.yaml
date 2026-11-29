@@ -1,0 +1,27 @@
+# Slack app for Release Commander deploy approvals.
+# Create it at https://api.slack.com/apps -> Create New App -> From a manifest, then paste this file.
+# Socket Mode means Slack reaches the app over a websocket the app opens, so it works on localhost
+# with no public URL.
+display_information:
+  name: Release Commander
+  description: Asks the approvers before an AI agent deploys to production.
+  background_color: "#131313"
+features:
+  bot_user:
+    display_name: Release Commander
+    always_online: true
+  app_home:
+    messages_tab_enabled: true            # approvals can go to a person as a direct message
+    messages_tab_read_only_enabled: true
+oauth_config:
+  scopes:
+    bot:
+      - chat:write          # post the approval request and its thread updates
+      - chat:write.public   # post to a #channel without inviting the bot first
+      - users:read          # show who approved by name
+settings:
+  interactivity:
+    is_enabled: true        # the Approve / Reject buttons and the feedback form
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

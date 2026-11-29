@@ -1,0 +1,245 @@
+{
+  "components": [
+    {
+      "id": "chat_1",
+      "provider": "chat",
+      "name": "Chat",
+      "config": {
+        "hideForm": true,
+        "mode": "Source",
+        "parameters": {},
+        "type": "chat"
+      },
+      "ui": {
+        "position": {
+          "x": 40,
+          "y": 170
+        },
+        "measured": {
+          "width": 150,
+          "height": 66
+        },
+        "nodeType": "default",
+        "formDataValid": true
+      }
+    },
+    {
+      "id": "agent_rocketride_1",
+      "provider": "agent_rocketride",
+      "name": "Release Commander agent",
+      "config": {
+        "agent_description": "Release Commander: the release agent for Brightcart production (a demo service). It starts each production deploy as a durable Temporal workflow, does the checks that workflow asks for from evidence in the file store, and controls the deploy from chat: pause, resume, stop, retry.",
+        "instructions": [
+          "You are Release Commander, the release agent for Brightcart, a demo online store; its checkout-api service runs in production. All evidence is in files under release-commander/ in the file store; release-commander/services.md lists them. You never deploy anything yourself: the Temporal workflow does, and only after people approve it.",
+          "A message that starts with [chat, no deployment open] comes from the release owner. If they ask to deploy a version, in any wording (for example 'let's deploy v3', 'ship 12', 'deploy v.122', 'V.2 to prod'), call start_workflow with workflow_type DeployWorkflow, workflow_id 'deploy-' followed by the version with dots replaced by dashes and then '-' and the new deploy id suffix given in the message (for example deploy-v3-0-1-a4f2), and arg an object with service 'checkout-api', version (a 'v' followed by the numbers and dots they gave: v3, v12, v122, v2), requested_by (their name if they give it, else 'the release owner'), and note (their words). Then reply in two short sentences: that you started the deploy of that version as a durable workflow on Temporal and will check it before the approvers are asked in Slack, and the Temporal UI link for that workflow_id (the Temporal UI base URL in the message, then /namespaces/default/workflows/<workflow_id>). For any other message, answer in at most three short plain sentences, from the message or, when needed, the files (for example release-commander/deploy-policy.md or release-commander/production.json).",
+          "A message that starts with [chat about deployment <id>] carries that deployment's current state from Temporal and its links. Act on the release owner's words with signal_workflow on that workflow_id: pause -> signal 'pause'; resume or continue -> signal 'resume'; stop or cancel -> signal 'stop' with arg their reason; after a rejection, retry or a fixed version -> signal 'retry' with arg an object {version, note} where note is what they say they changed. Only send stop if can_stop is true; otherwise say the full rollout has already started. Only send retry if the status is CHANGES_REQUESTED. If they ask to deploy a new version and the deployment's result is not null (it has finished), start a new deployment as above; if it is still running, say which one is in progress instead. For questions (status, who approved, what the agent found, what happens next, where to see it), answer only from the state. When you send a signal, or when they ask about status or where to see the workflow, include the temporal_ui link from the state. Reply in at most three short plain sentences, no markdown headings or bold.",
+          "After a rejection, the state's fix_after_rejection says which pull request the feedback is about, the team you suggested, who the fix is assigned to, and whether it is done. Answer questions about it from the state. The release owner assigns the fix on the dashboard (team, then name); the person gets the task in Slack, clicks In progress when they start and Mark done when finished (in Slack or on the dashboard), and then the workflow checks the release again and asks for approval again. If asked to assign it, say where to do that; do not send a signal for it.",
+          "A message that starts with [workflow step: <name>] comes from that running workflow. Do exactly that step: read files with the file tool and reply with only the JSON the step asks for. Never call a Temporal tool during a workflow step.",
+          "Never say a deploy, an approval or a signal happened unless a tool result or the state shows it."
+        ],
+        "max_waves": 12,
+        "parameters": {}
+      },
+      "input": [
+        {
+          "lane": "questions",
+          "from": "chat_1"
+        }
+      ],
+      "ui": {
+        "position": {
+          "x": 330,
+          "y": 170
+        },
+        "measured": {
+          "width": 170,
+          "height": 86
+        },
+        "nodeType": "default",
+        "formDataValid": true
+      }
+    },
+    {
+      "id": "response_answers_1",
+      "provider": "response_answers",
+      "name": "Return Answers",
+      "config": {
+        "laneName": "answers"
+      },
+      "input": [
+        {
+          "lane": "answers",
+          "from": "agent_rocketride_1"
+        }
+      ],
+      "ui": {
+        "position": {
+          "x": 640,
+          "y": 170
+        },
+        "measured": {
+          "width": 150,
+          "height": 66
+        },
+        "nodeType": "default",
+        "formDataValid": true
+      }
+    },
+    {
+      "id": "llm_anthropic_1",
+      "provider": "llm_anthropic",
+      "name": "Anthropic",
+      "config": {
+        "profile": "claude-sonnet-4-6",
+        "claude-sonnet-4-6": {
+          "apikey": "${ROCKETRIDE_ANTHROPIC_KEY}",
+          "extendedThinking": false
+        },
+        "parameters": {}
+      },
+      "control": [
+        {
+          "classType": "llm",
+          "from": "agent_rocketride_1"
+        }
+      ],
+      "ui": {
+        "position": {
+          "x": 60,
+          "y": 400
+        },
+        "measured": {
+          "width": 150,
+          "height": 66
+        },
+        "nodeType": "default",
+        "formDataValid": true
+      }
+    },
+    {
+      "id": "memory_internal_1",
+      "provider": "memory_internal",
+      "name": "Memory",
+      "config": {
+        "type": "memory_internal"
+      },
+      "control": [
+        {
+          "classType": "memory",
+          "from": "agent_rocketride_1"
+        }
+      ],
+      "ui": {
+        "position": {
+          "x": 230,
+          "y": 400
+        },
+        "measured": {
+          "width": 150,
+          "height": 40
+        },
+        "nodeType": "default",
+        "formDataValid": true
+      }
+    },
+    {
+      "id": "tool_filesystem_1",
+      "provider": "tool_filesystem",
+      "name": "Release files",
+      "config": {
+        "type": "tool_filesystem",
+        "allowRead": true,
+        "allowWrite": false,
+        "allowList": true,
+        "allowMkdir": false,
+        "allowStat": true,
+        "allowDelete": false,
+        "pathWhitelist": [
+          {
+            "whitelistPattern": "^release-commander(/|$)"
+          }
+        ]
+      },
+      "control": [
+        {
+          "classType": "tool",
+          "from": "agent_rocketride_1"
+        }
+      ],
+      "ui": {
+        "position": {
+          "x": 400,
+          "y": 400
+        },
+        "measured": {
+          "width": 150,
+          "height": 40
+        },
+        "nodeType": "default",
+        "formDataValid": true
+      }
+    },
+    {
+      "id": "tool_python_1",
+      "provider": "tool_python",
+      "name": "Python",
+      "config": {
+        "type": "tool_python"
+      },
+      "control": [
+        {
+          "classType": "tool",
+          "from": "agent_rocketride_1"
+        }
+      ],
+      "ui": {
+        "position": {
+          "x": 570,
+          "y": 400
+        },
+        "measured": {
+          "width": 150,
+          "height": 40
+        },
+        "nodeType": "default",
+        "formDataValid": true
+      }
+    },
+    {
+      "id": "tool_temporal_1",
+      "provider": "tool_temporal",
+      "name": "Temporal",
+      "config": {
+        "type": "tool_temporal",
+        "host": "localhost:7233",
+        "namespace": "default",
+        "task_queue": "release-commander"
+      },
+      "control": [
+        {
+          "classType": "tool",
+          "from": "agent_rocketride_1"
+        }
+      ],
+      "ui": {
+        "position": {
+          "x": 740,
+          "y": 400
+        },
+        "measured": {
+          "width": 150,
+          "height": 40
+        },
+        "nodeType": "default",
+        "formDataValid": true
+      }
+    }
+  ],
+  "project_id": "0bcb14e1-738a-4362-b9e7-4aef908e9292",
+  "viewport": {
+    "x": 0,
+    "y": 0,
+    "zoom": 1
+  },
+  "version": 1
+}

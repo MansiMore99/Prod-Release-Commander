@@ -1,0 +1,28 @@
+# Second Slack app for Release Commander: the fix tasks after a rejection come from it, so they land in their own
+# conversation, apart from the approval requests. Its In progress / Mark done buttons arrive over Socket Mode.
+# Create it at https://api.slack.com/apps -> Create New App -> From a manifest and install it. Then put in the
+# project's .env: its Bot User OAuth Token as SLACK_FIX_BOT_TOKEN, and its app-level token (Basic Information ->
+# App-Level Tokens, scope connections:write) as SLACK_FIX_APP_TOKEN.
+display_information:
+  name: Release Fixes
+  description: Fix tasks for the team when an approver rejects a deploy in Release Commander.
+  background_color: "#131313"
+features:
+  bot_user:
+    display_name: Release Fixes
+    always_online: true
+  app_home:
+    messages_tab_enabled: true            # the fix task arrives as a direct message
+    messages_tab_read_only_enabled: true
+oauth_config:
+  scopes:
+    bot:
+      - chat:write          # post the fix task and mark it done
+      - chat:write.public   # post to a #channel without inviting the bot first
+      - users:read          # the assignee's name
+settings:
+  interactivity:
+    is_enabled: true        # the In progress / Mark done buttons
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

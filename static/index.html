@@ -1,0 +1,1214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Release Commander</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' fill='%23111'/%3E%3Cpath d='M7 11.5l5-4 5 4M7 16.5l5-4 5 4' fill='none' stroke='white' stroke-width='2.4'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@300;400;500;600&display=swap">
+<style>
+/* Four screens, one idea each: Production → Checks → Approval → Rollout. The chat (bottom right) drives it.
+   Light, square, quiet. Colour is signal only: red bad, green healthy, plum RocketRide, teal Temporal, amber a person. */
+:root {
+  --bg: #ffffff;
+  --sub: #f6f6f3;
+  --line: #e7e7e2;
+  --line-2: #cfcfc9;
+  --ink: #111111;
+  --ink-2: #393936;
+  --muted: #6e6e69;
+  --faint: #a9a9a3;
+  --red: #c42a20;
+  --red-bg: #fdf2f0;
+  --green: #12784b;
+  --green-bg: #f0f7f3;
+  --amber: #a65800;
+  --rr: #8b1f7b;
+  --tp: #08707f;
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+}
+* { box-sizing: border-box; border-radius: 0; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; overflow: hidden; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:disabled { cursor: default; }
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.mono { font-family: var(--mono); }
+.red { color: var(--red); }
+.green { color: var(--green); }
+.label { font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.eyebrow { display: inline-flex; align-items: center; gap: 10px; font: 500 12px var(--mono); letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+.eyebrow i { width: 8px; height: 8px; background: currentColor; }
+.eyebrow.red { color: var(--red); } .eyebrow.green { color: var(--green); } .eyebrow.amber { color: var(--amber); }
+.eyebrow.rr { color: var(--rr); } .eyebrow.tp { color: var(--tp); }
+.eyebrow.live i { animation: blink 1.4s steps(2, jump-none) infinite; }
+@keyframes blink { 50% { opacity: .15; } }
+
+/* top bar */
+.top { position: fixed; inset: 0 0 auto 0; height: 60px; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 28px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.brand { justify-self: start; display: flex; align-items: center; gap: 11px; font-weight: 600; font-size: 15px; white-space: nowrap; text-decoration: none; }
+#nav-home { cursor: pointer; }
+#nav-home:hover { color: var(--ink); }
+.mark { width: 22px; height: 22px; flex: none; }
+.mark rect { fill: var(--ink); }
+.mark path { fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: square; }
+.nav { display: flex; align-items: center; gap: 0; margin: 0; padding: 0; list-style: none; height: 60px; }
+.nav li { display: flex; align-items: center; gap: 9px; height: 100%; padding: 0 2px; font-size: 13.5px; color: var(--faint); border-bottom: 2px solid transparent; transition: color .4s, border-color .4s; white-space: nowrap; }
+.nav li span { font: 500 11px var(--mono); }
+.nav li + li::before { content: ""; width: 36px; height: 1px; background: var(--line-2); margin-right: 14px; margin-left: 12px; }
+.nav li.done { color: var(--ink-2); }
+.nav li.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
+.sys { justify-self: end; display: flex; gap: 18px; font-size: 12.5px; color: var(--muted); }
+.sys span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.sys i { width: 7px; height: 7px; background: var(--faint); }
+.sys .on i { background: var(--green); }
+.sys .off { color: var(--red); }
+.sys .off i { background: var(--red); }
+
+/* stage + transitions. With the chat open on a wide screen, the stage makes room for it. */
+.stage { position: fixed; inset: 60px 0 0 0; transition: right .35s var(--ease); }
+.screen { position: absolute; inset: 0; overflow-y: auto; opacity: 0; visibility: hidden; transform: translateY(28px); transition: opacity .5s var(--ease), transform .6s var(--ease), visibility 0s linear .6s; }
+.screen.past { transform: translateY(-28px); }
+.screen.on { opacity: 1; visibility: visible; transform: none; transition: opacity .6s var(--ease) .2s, transform .7s var(--ease) .2s, visibility 0s; }
+.screen.on .rise { animation: rise .8s var(--ease) both; animation-delay: calc(.25s + var(--d, 0) * .08s); }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+.inner { max-width: 1080px; min-height: 100%; margin: 0 auto; padding: 44px 40px 96px; display: flex; flex-direction: column; justify-content: center; }
+
+h1 { font-size: 58px; line-height: 1.02; font-weight: 600; letter-spacing: -.035em; margin: 16px 0 0; }
+h2 { font-size: 46px; line-height: 1.05; font-weight: 600; letter-spacing: -.03em; margin: 16px 0 0; }
+.sub { font-size: 17px; color: var(--ink-2); margin: 14px 0 0; max-width: 64ch; }
+
+.btn-primary { height: 50px; padding: 0 24px; display: inline-flex; align-items: center; gap: 14px; background: var(--ink); color: #fff; border: 1px solid var(--ink); font-weight: 600; font-size: 15px; white-space: nowrap; transition: background .2s; }
+.btn-primary:hover:not(:disabled) { background: #000; }
+.btn-primary svg { width: 16px; height: 16px; transition: transform .25s var(--ease); }
+.btn-primary:hover:not(:disabled) svg { transform: translateX(3px); }
+.btn-primary:disabled { opacity: .55; }
+.btn { height: 50px; padding: 0 22px; background: var(--bg); border: 1px solid var(--line-2); font-weight: 600; font-size: 15px; white-space: nowrap; transition: border-color .2s; }
+.btn:hover:not(:disabled) { border-color: var(--ink); }
+.btn:disabled { opacity: .45; }
+.btn.sm, .btn-primary.sm { height: 40px; padding: 0 16px; font-size: 14px; }
+.btn.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, white); }
+.btn.danger:hover:not(:disabled) { border-color: var(--red); }
+.dots { display: inline-flex; gap: 4px; }
+.dots i { width: 5px; height: 5px; background: currentColor; animation: blink 1s steps(2, jump-none) infinite; }
+.dots i:nth-child(2) { animation-delay: .2s; } .dots i:nth-child(3) { animation-delay: .4s; }
+
+/* metric + chart */
+.metric { display: flex; align-items: flex-end; gap: 56px; margin-top: 34px; flex-wrap: wrap; }
+.big { font-size: clamp(64px, 8vw, 104px); line-height: .92; font-weight: 300; letter-spacing: -.045em; font-variant-numeric: tabular-nums; margin-top: 10px; transition: color .6s; }
+.mid { font-size: 28px; font-weight: 400; letter-spacing: -.02em; font-variant-numeric: tabular-nums; margin-top: 8px; transition: color .6s; white-space: nowrap; }
+.mid small { font-size: .55em; color: var(--muted); margin-left: 4px; letter-spacing: 0; }
+.metric .side { padding-bottom: 6px; }
+.chart { display: block; width: 100%; height: 124px; margin-top: 20px; overflow: visible; }
+.chart .ax { stroke: var(--line); }
+.chart .slo { stroke: var(--line-2); stroke-dasharray: 4 5; }
+.chart .tk { font: 10.5px var(--mono); fill: var(--faint); }
+.chart .ln { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: square; }
+.chart .ln.bad { stroke: var(--red); }
+.chart .ln.ok { stroke: var(--green); }
+.chart .end.bad { fill: var(--red); } .chart .end.ok { fill: var(--green); }
+.chart .mk { stroke: var(--ink); stroke-dasharray: 2 4; }
+.chart .mkt { font: 500 10.5px var(--mono); fill: var(--ink); letter-spacing: .06em; text-transform: uppercase; }
+
+/* headings with something on the right */
+.head { display: flex; justify-content: space-between; align-items: flex-end; gap: 32px; }
+.head .meta { font: 12.5px var(--mono); color: var(--muted); margin-top: 12px; }
+.head .meta a { color: var(--tp); font-weight: 500; text-decoration: none; }
+.head .meta a:hover { text-decoration: underline; }
+.cta { display: flex; flex-direction: column; align-items: flex-end; gap: 9px; }
+.cta span { font-size: 13px; color: var(--muted); }
+
+/* 1 · production */
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; margin-top: 30px; }
+.tbl { margin: 10px 0 0; border-top: 1px solid var(--ink); }
+.tbl > div { display: grid; grid-template-columns: 74px 96px minmax(0, 1fr); gap: 14px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.tbl .v { font: 500 13.5px var(--mono); }
+.tbl .when { color: var(--muted); font-size: 13px; }
+.tbl .st { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tbl .st b { font-weight: 600; color: var(--ink-2); margin-right: 8px; }
+.tbl .st b.live { color: var(--green); } .tbl .st b.back { color: var(--red); }
+.tbl.pol > div { grid-template-columns: 96px minmax(0, 1fr); }
+.tbl dt { font: 500 11px/1.9 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.tbl dd { margin: 0; color: var(--ink-2); }
+.tbl dd b { color: var(--ink); font-weight: 600; }
+
+/* 2 · checks */
+.clock { text-align: right; }
+.clock .mid { font-family: var(--mono); font-size: 34px; letter-spacing: -.03em; }
+.round { margin: 24px 0 0; padding: 3px 0 3px 16px; border-left: 3px solid var(--red); font-size: 15px; color: var(--ink-2); max-width: 80ch; }
+.round b { color: var(--ink); font-weight: 600; }
+.plan { list-style: none; margin: 34px 0 0; padding: 0; border-bottom: 1px solid var(--line); }
+.row { position: relative; display: grid; grid-template-columns: 34px 22px minmax(150px, 210px) minmax(0, 1fr) auto; align-items: center; column-gap: 14px; padding: 20px 0; border-top: 1px solid var(--line); }
+.row .n { font: 11px var(--mono); color: var(--faint); }
+.row .mk { width: 12px; height: 12px; border: 1px solid var(--line-2); transition: background .4s, border-color .4s; }
+.row .title { font-size: 16.5px; font-weight: 500; color: var(--faint); transition: color .4s; white-space: nowrap; }
+.row .find { font-size: 14.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .find b { font-weight: 600; color: var(--ink); }
+.row .find .hint { color: var(--muted); }
+.row .find.fresh { animation: fade .7s var(--ease) both; }
+@keyframes fade { from { opacity: 0; transform: translateX(-6px); } }
+.row .meta { font: 12.5px var(--mono); color: var(--muted); text-align: right; white-space: nowrap; }
+.row .meta em { font-style: normal; color: var(--amber); margin-right: 10px; }
+.row .bar { position: absolute; left: 70px; right: 0; bottom: -1px; height: 2px; overflow: hidden; display: none; }
+.row .bar::after { content: ""; position: absolute; top: 0; bottom: 0; width: 28%; background: var(--rr); animation: slide 1.6s var(--ease) infinite; }
+@keyframes slide { from { left: -28%; } to { left: 100%; } }
+.row.done .mk { background: var(--ink); border-color: var(--ink); }
+.row.done .title { color: var(--ink); }
+.row.running .mk { background: var(--rr); border-color: var(--rr); animation: blink 1.1s steps(2, jump-none) infinite; }
+.row.running .title { color: var(--ink); font-weight: 600; }
+.row.running .bar { display: block; }
+.row.stalled .mk, .row.held .mk { background: var(--amber); border-color: var(--amber); }
+.row.stalled .mk { background: var(--red); border-color: var(--red); }
+.row.stalled .title { color: var(--red); font-weight: 600; }
+.row.held .title { color: var(--amber); font-weight: 600; }
+.row.stalled .bar { display: block; background: var(--red); }
+.row.stalled .bar::after { display: none; }
+.worker { margin-top: 28px; display: flex; align-items: center; gap: 16px; padding: 16px 18px 16px 20px; border: 1px solid var(--line); transition: background .5s, border-color .5s; }
+.worker > i { width: 10px; height: 10px; flex: none; background: var(--green); }
+.worker .wt { flex: 1; min-width: 0; }
+.worker b { display: block; font-weight: 600; font-size: 14.5px; }
+.worker .wt span { font-size: 13.5px; color: var(--muted); }
+.worker.down { background: var(--red-bg); border-color: color-mix(in srgb, var(--red) 35%, white); }
+.worker.down > i { background: var(--red); animation: blink 1s steps(2, jump-none) infinite; }
+.worker.down b { color: var(--red); }
+.worker.back { background: var(--green-bg); border-color: color-mix(in srgb, var(--green) 30%, white); }
+.worker.back b { color: var(--green); }
+
+/* 3 · approval */
+.decide { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 64px; align-items: center; }
+.ver { display: flex; align-items: baseline; gap: 18px; margin-top: 22px; font: 400 36px var(--mono); letter-spacing: -.02em; }
+.ver .old { color: var(--muted); }
+.ver .arr { color: var(--faint); font-size: 26px; }
+.ver .new { color: var(--ink); font-weight: 500; }
+.ver.rej .new { color: var(--red); text-decoration: line-through; text-decoration-thickness: 2px; }
+.cause { font-size: 16px; color: var(--ink-2); margin: 18px 0 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.fb { margin: 24px 0 0; padding: 2px 0 2px 18px; border-left: 3px solid var(--red); }
+.fb p { margin: 8px 0 0; font-size: 22px; line-height: 1.35; letter-spacing: -.01em; color: var(--ink); }
+.appr { margin-top: 26px; }
+.appr .rows { margin-top: 8px; border-top: 1px solid var(--line); }
+.ap { display: grid; grid-template-columns: 10px auto minmax(0, 1fr); gap: 12px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.ap i { width: 10px; height: 10px; background: var(--amber); }
+.ap.wait i { animation: blink 1.4s steps(2, jump-none) infinite; }
+.ap.ok i { background: var(--green); } .ap.no i { background: var(--red); }
+.ap b { font-weight: 600; font-size: 15px; }
+.ap span { text-align: right; font: 12.5px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ap.ok span { color: var(--green); } .ap.no span { color: var(--red); }
+.dbtns { display: flex; gap: 12px; margin-top: 26px; flex-wrap: wrap; }
+.rej-form { margin-top: 22px; }
+.rej-form textarea { display: block; width: 100%; margin-top: 8px; border: 1px solid var(--line-2); padding: 10px 12px; resize: none; font: 15px/1.5 var(--sans); color: var(--ink); background: var(--bg); }
+.rej-form textarea:focus { outline: none; border-color: var(--ink); }
+.rej-form .dbtns { margin-top: 12px; }
+.fix { margin-top: 24px; padding: 15px 18px 18px; border: 1px solid var(--line-2); border-top: 2px solid var(--rr); }
+.fix-q { margin-top: 8px; font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
+.fix-what { margin: 6px 0 0; font-size: 14px; color: var(--ink-2); }
+.fix-what b { color: var(--ink); font-weight: 600; }
+.fix-what .why { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); }
+.fix-what .wait { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.fix-teams { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.fix-teams .btn.sug { border-color: var(--ink); }
+.fix-teams .btn small { margin-left: 8px; font: 500 10px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--rr); }
+.fix-name { margin-top: 14px; }
+.fix-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; margin-top: 8px; }
+.fix-row input { height: 40px; min-width: 0; border: 1px solid var(--line-2); padding: 0 12px; font: 14.5px var(--sans); color: var(--ink); background: var(--bg); }
+.fix-row input:focus { outline: none; border-color: var(--ink); }
+.fix-prog { margin-top: 12px; }
+.fix-prog .ap { border-top: 1px solid var(--line); }
+.fix-btns { display: flex; gap: 8px; margin-top: 14px; }
+.dnote { margin: 16px 0 0; font-size: 13.5px; color: var(--muted); }
+.dnote a { font-weight: 600; color: var(--ink); }
+.dnote b { color: var(--ink); font-weight: 600; }
+.evidence { margin: 0; border-top: 1px solid var(--ink); }
+.evidence > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 18px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.evidence dt { font: 500 11px/1.9 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.evidence dd { margin: 0; font-size: 14.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+.evidence dd b { color: var(--ink); font-weight: 600; }
+
+/* 4 · rollout */
+.rail { list-style: none; margin: 32px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 18px; }
+.rail li { position: relative; border-top: 2px solid var(--line); padding-top: 13px; min-width: 0; }
+.rail li b { display: block; margin-top: 5px; font-size: 17px; font-weight: 600; color: var(--faint); transition: color .4s; }
+.rail li .rs { display: block; margin-top: 3px; min-height: 19px; font: 12.5px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail li.done { border-top-color: var(--ink); } .rail li.done b { color: var(--ink); }
+.rail li.running b { color: var(--ink); }
+.rail li.running::before { content: ""; position: absolute; top: -2px; left: 0; height: 2px; width: 30%; background: var(--tp); animation: slide2 1.6s var(--ease) infinite; }
+@keyframes slide2 { from { left: 0; width: 0; } 50% { width: 40%; } to { left: 100%; width: 0; } }
+.rail li.failed { border-top-color: var(--red); } .rail li.failed b, .rail li.failed .rs { color: var(--red); }
+.rail li.held { border-top-color: var(--amber); } .rail li.held b { color: var(--amber); }
+.credits { display: grid; grid-template-columns: 1fr 1fr; margin-top: 30px; border-top: 1px solid var(--ink); }
+.credits > div { padding: 20px 32px 0 0; }
+.credits > div + div { border-left: 1px solid var(--line); padding-left: 32px; }
+.credits .stat { font-size: 28px; font-weight: 600; letter-spacing: -.025em; margin-top: 10px; }
+.credits p { margin: 8px 0 0; font-size: 14.5px; color: var(--muted); max-width: 48ch; }
+.again { margin-top: 28px; display: flex; gap: 12px; }
+
+.reset { position: fixed; left: 20px; bottom: 14px; z-index: 11; border: 0; background: none; padding: 4px; font-size: 12px; color: var(--faint); }
+.reset:hover { color: var(--ink); }
+
+/* the agent panel: a live status bar (bottom right) that opens into the chat and the deploy's activity */
+.act { position: fixed; right: 20px; bottom: 20px; z-index: 12; width: 372px; --c: var(--ink); }
+.act-bar { width: 100%; display: grid; grid-template-columns: 8px minmax(0, 1fr) auto 14px; align-items: center; column-gap: 12px; padding: 11px 14px 12px 16px; text-align: left; background: var(--bg); border: 1px solid var(--line-2); border-top: 2px solid var(--c); box-shadow: 0 14px 34px -18px rgba(17, 17, 17, .28); transition: border-color .4s, opacity .2s; }
+.act-bar:hover { border-color: var(--ink); border-top-color: var(--c); }
+.act-mk { width: 8px; height: 8px; align-self: start; margin-top: 7px; background: var(--c); transition: background .4s; }
+.act.live .act-mk { animation: blink 1.4s steps(2, jump-none) infinite; }
+.act-txt { min-width: 0; display: flex; flex-direction: column; }
+.act-txt b, .act-txt span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act-txt b { font-size: 14px; font-weight: 600; }
+.act-txt span { font-size: 12.5px; color: var(--muted); }
+.act-txt.flash b { animation: fade .5s var(--ease) both; }
+.act-meta { font: 500 11.5px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.act-meta.unread { color: var(--ink); }
+.act-meta.unread::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 7px; vertical-align: 1px; background: var(--red); }
+.act-chev { width: 14px; height: 14px; color: var(--muted); }
+.act-panel { position: absolute; right: 0; bottom: 0; width: 404px; height: min(600px, calc(100vh - 96px)); display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line-2); border-top: 2px solid var(--c); box-shadow: 0 28px 64px -24px rgba(17, 17, 17, .3); opacity: 0; visibility: hidden; transform: translateY(12px); transition: opacity .22s var(--ease), transform .35s var(--ease), visibility 0s linear .35s; }
+.act.open .act-panel { opacity: 1; visibility: visible; transform: none; transition: opacity .22s var(--ease), transform .35s var(--ease), visibility 0s; }
+.act.open .act-bar { opacity: 0; visibility: hidden; }
+.act-head { flex: none; display: flex; justify-content: space-between; height: 46px; padding: 0 6px 0 16px; border-bottom: 1px solid var(--line); }
+.act-tabs { display: flex; gap: 22px; }
+.act-tabs button { border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; padding: 0; font-size: 13.5px; font-weight: 500; color: var(--muted); }
+.act-tabs button[aria-selected="true"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
+.act-tabs button em { font-style: normal; font: 500 10.5px var(--mono); color: var(--red); margin-left: 6px; }
+.act-x { width: 38px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; }
+.act-x:hover { color: var(--ink); }
+.act-x svg { width: 14px; height: 14px; }
+.act-pane { flex: 1; min-height: 0; overflow-y: auto; }
+#pane-chat { display: flex; flex-direction: column; overflow: hidden; }
+.act-next { padding: 14px 16px 16px; background: var(--sub); border-bottom: 1px solid var(--line); }
+.act-next .label { margin-bottom: 8px; }
+.act-next p { margin: 0; font-size: 13.5px; color: var(--ink-2); }
+.act-next dl { margin: 0; display: grid; grid-template-columns: 72px minmax(0, 1fr); row-gap: 5px; font-size: 13.5px; }
+.act-next dt { font-weight: 600; }
+.act-next dd { margin: 0; color: var(--ink-2); }
+.act-wf { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font: 12px var(--mono); color: var(--muted); display: flex; justify-content: space-between; gap: 12px; }
+.act-wf a { color: var(--tp); font-weight: 500; text-decoration: none; white-space: nowrap; }
+.act-wf a:hover { text-decoration: underline; }
+.act-feed { list-style: none; margin: 0; padding: 0; }
+.act-row { display: grid; grid-template-columns: 54px 8px minmax(0, 1fr); column-gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.act-row time { font: 11px/20px var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; }
+.act-row > i { width: 8px; height: 8px; margin-top: 6px; background: var(--k); }
+.act-row .tt { display: flex; align-items: baseline; gap: 10px; }
+.act-row .tt b { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; }
+.act-row .src { font: 500 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--s, var(--muted)); white-space: nowrap; }
+.act-row .ss { margin-top: 2px; font-size: 12.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.act-row .ss b { font-weight: 600; color: var(--ink-2); }
+.act-row .ss a { color: var(--ink); font-weight: 600; text-decoration: none; }
+.act-row .ss a:hover { text-decoration: underline; }
+.act-row.new { animation: fade .6s var(--ease) both; }
+.act-empty { padding: 20px 16px; font-size: 13px; color: var(--muted); }
+.act-row.live { background: color-mix(in srgb, var(--k) 6%, white); }
+.act-row.live time, .act-row.live .src { color: var(--k); }
+.act-row.live > i { animation: blink 1.4s steps(2, jump-none) infinite; }
+.chat { flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px 12px; }
+.act-intro { margin: 16px 0 0; font-size: 13.5px; color: var(--muted); }
+.act-intro b { color: var(--ink); font-weight: 600; }
+.msg { padding: 13px 0; border-bottom: 1px solid var(--line); animation: fade .45s var(--ease) both; }
+.msg .who { display: flex; align-items: center; gap: 8px; font: 500 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.msg .who i { width: 6px; height: 6px; background: currentColor; }
+.msg.agent .who { color: var(--rr); }
+.msg .tx { margin-top: 5px; font-size: 14px; color: var(--ink); white-space: pre-line; overflow-wrap: anywhere; }
+.msg.you .tx { font-weight: 500; }
+.msg.agent .tx { color: var(--ink-2); }
+.msg .tx a { color: var(--tp); font-weight: 500; text-decoration: none; }
+.msg .tx a:hover { text-decoration: underline; }
+.msg .tx.wait { color: var(--muted); display: flex; align-items: center; gap: 10px; }
+.msg.err .tx { color: var(--red); }
+.act-sugg { flex: none; border-top: 1px solid var(--line); }
+.act-sugg button { width: 100%; display: flex; justify-content: space-between; gap: 12px; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; font-size: 13.5px; color: var(--ink-2); transition: background .15s; }
+.act-sugg button:hover:not(:disabled) { background: var(--sub); color: var(--ink); }
+.act-sugg button:disabled { opacity: .5; }
+.act-sugg button span { color: var(--faint); }
+.act-form { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) 40px; gap: 8px; padding: 12px; }
+.act-form input { height: 42px; min-width: 0; border: 1px solid var(--line-2); padding: 0 12px; font: 14.5px var(--sans); color: var(--ink); background: var(--bg); }
+.act-form input:focus { outline: none; border-color: var(--ink); }
+.act-form button { border: 1px solid var(--ink); background: var(--ink); color: #fff; display: grid; place-items: center; padding: 0; }
+.act-form button:disabled { opacity: .45; }
+.act-form button svg { width: 15px; height: 15px; }
+
+@media (min-width: 1240px) {
+  body.docked .stage { right: 424px; }
+  body.docked .act-panel { height: calc(100vh - 96px); }
+}
+@media (max-width: 960px) {
+  .top { grid-template-columns: auto 1fr; padding: 0 16px; }
+  .sys { display: none; }
+  .nav { justify-self: end; }
+  .nav li { font-size: 0; } .nav li span { font-size: 11px; }
+  .nav li.on { font-size: 0; }
+  .nav li + li::before { width: 14px; margin: 0 8px; }
+  .inner { padding: 32px 16px 96px; }
+  h1 { font-size: 40px; } h2 { font-size: 32px; }
+  .head { flex-wrap: wrap; align-items: flex-start; }
+  .cta { align-items: flex-start; }
+  .cols, .decide { grid-template-columns: 1fr; gap: 32px; }
+  .row { grid-template-columns: 22px minmax(0, 1fr) auto; row-gap: 4px; }
+  .row .n { display: none; }
+  .row .find { grid-column: 2 / -1; }
+  .row .bar { left: 36px; }
+  .rail { grid-template-columns: 1fr 1fr; gap: 18px; }
+  .credits { grid-template-columns: 1fr; }
+  .credits > div + div { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); margin-top: 22px; }
+  .metric { gap: 28px; }
+  .act { left: 16px; right: 16px; bottom: 16px; width: auto; }
+  .act-panel { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" id="home" href="/" title="Back to production"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24"/><path d="M7 11.5l5-4 5 4M7 16.5l5-4 5 4"/></svg>Release Commander</a>
+  <ol class="nav" id="nav">
+    <li id="nav-home" role="button" tabindex="0" title="Back to production"><span>01</span>Production</li>
+    <li><span>02</span>Checks</li>
+    <li><span>03</span>Approval</li>
+    <li><span>04</span>Rollout</li>
+  </ol>
+  <div class="sys">
+    <span id="sys-rr"><i></i>RocketRide</span>
+    <span id="sys-tp"><i></i>Temporal</span>
+    <span id="sys-wk"><i></i>Worker</span>
+    <span id="sys-sl" hidden><i></i>Slack</span>
+  </div>
+</header>
+
+<main class="stage">
+  <!-- 1 · Production -->
+  <section class="screen" id="s0" aria-label="Production"><div class="inner">
+    <div class="head rise" style="--d:0">
+      <div>
+        <span class="eyebrow green live" id="p-eyebrow"><i></i>Production · Brightcart checkout-api · demo service</span>
+        <h1 id="p-title">Production is healthy.</h1>
+      </div>
+      <div class="cta"><button class="btn-primary" id="p-chat">Open chat<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h11M9 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button><span>Tell the agent what to deploy</span></div>
+    </div>
+    <div class="metric rise" style="--d:1">
+      <div><div class="label">Running in production</div><div class="big" data-k="ver">–</div></div>
+      <div class="side"><div class="label">p95 latency</div><div class="mid" data-k="p95">–</div></div>
+      <div class="side"><div class="label">Error rate</div><div class="mid" data-k="err">–</div></div>
+      <div class="side"><div class="label">SLO</div><div class="mid" id="p-slo">500<small>ms</small> · 1<small>%</small></div></div>
+    </div>
+    <svg class="chart rise" style="--d:2" id="c0" aria-label="checkout-api p95 latency, last 2 minutes"></svg>
+    <div class="cols rise" style="--d:3">
+      <div><div class="label">Recent deploys</div><div class="tbl" id="p-deps"></div></div>
+      <div><div class="label">Deploy policy</div><dl class="tbl pol" id="p-pol"></dl></div>
+    </div>
+  </div></section>
+
+  <!-- 2 · Checks -->
+  <section class="screen" id="s1" aria-label="Checks"><div class="inner">
+    <div class="head rise" style="--d:0">
+      <div>
+        <span class="eyebrow rr live" id="i-eyebrow"><i></i>RocketRide agent · checking</span>
+        <h2 id="i-title">Checking the release</h2>
+        <div class="meta" id="i-meta"></div>
+      </div>
+      <div class="clock"><div class="label">Elapsed</div><div class="mid" id="clock">0:00</div></div>
+    </div>
+    <p class="round rise" style="--d:1" id="i-round" hidden></p>
+    <ol class="plan rise" style="--d:1" id="plan"></ol>
+    <div class="worker rise" style="--d:2" id="worker">
+      <i></i>
+      <div class="wt"><b id="w-title">Temporal worker running</b><span id="w-sub"></span></div>
+      <button class="btn danger sm" id="kill">Kill worker</button>
+      <button class="btn-primary sm" id="start" hidden>Start new worker</button>
+    </div>
+  </div></section>
+
+  <!-- 3 · Approval -->
+  <section class="screen" id="s2" aria-label="Approval"><div class="inner">
+    <div class="decide">
+      <div>
+        <div class="rise" style="--d:0"><span class="eyebrow amber live" id="d-eyebrow"><i></i>Approval needed</span></div>
+        <h2 class="rise" style="--d:1" id="d-title">Deploy to production?</h2>
+        <div class="ver rise" style="--d:2" id="d-ver"><span class="old" id="d-from"></span><span class="arr">→</span><span class="new" id="d-to"></span></div>
+        <div class="fb rise" style="--d:3" id="d-fb" hidden><div class="label" id="d-fb-label">Feedback</div><p id="d-fb-text"></p></div>
+        <p class="cause rise" style="--d:3" id="d-cause"></p>
+        <div class="fix rise" style="--d:4" id="d-fix" hidden>
+          <span class="eyebrow rr"><i></i>Release Commander · RocketRide agent</span>
+          <div class="fix-q" id="fx-q">Who should fix it?</div>
+          <p class="fix-what" id="fx-what"></p>
+          <div class="fix-teams" id="fx-teams">
+            <button type="button" class="btn sm" data-team="engineering">Engineering team</button>
+            <button type="button" class="btn sm" data-team="devops">DevOps team</button>
+            <button type="button" class="btn sm" data-team="gtm">GTM team</button>
+          </div>
+          <form class="fix-name" id="fx-form" hidden>
+            <label class="label" for="fx-name" id="fx-name-label">Who on the team?</label>
+            <div class="fix-row"><input id="fx-name" autocomplete="off" maxlength="60" placeholder="Name"><button class="btn-primary sm" id="fx-assign">Assign</button><button type="button" class="btn sm" id="fx-back">Back</button></div>
+          </form>
+          <div class="fix-prog" id="fx-prog" hidden>
+            <div class="ap wait" id="fx-ap"><i></i><b id="fx-who"></b><span id="fx-st"></span></div>
+            <div class="fix-btns"><button type="button" class="btn sm" id="fx-start">In progress</button><button type="button" class="btn-primary sm" id="fx-done">Mark done</button></div>
+          </div>
+        </div>
+        <div class="appr rise" style="--d:4" id="d-appr-wrap"><div class="label" id="d-appr-label">Approvers</div><div class="rows" id="d-appr"></div></div>
+        <div class="dbtns rise" style="--d:5" id="d-btns">
+          <button class="btn-primary" id="approve">Approve deploy<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h11M9 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button>
+          <button class="btn" id="reject">Reject</button>
+        </div>
+        <form class="rej-form" id="d-rej" hidden>
+          <label class="label" for="d-rej-text">What has to change?</label>
+          <textarea id="d-rej-text" rows="2" maxlength="400" placeholder="For example: run the migration on staging first"></textarea>
+          <div class="dbtns"><button class="btn danger sm" id="d-rej-send">Send rejection</button><button class="btn sm" type="button" id="d-rej-cancel">Cancel</button></div>
+        </form>
+        <div class="dbtns rise" style="--d:5" id="d-chat-wrap" hidden><button class="btn-primary" id="d-chat">Open chat<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h11M9 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button></div>
+        <p class="dnote rise" style="--d:6" id="d-note"></p>
+      </div>
+      <dl class="evidence rise" style="--d:3" id="evidence"></dl>
+    </div>
+  </div></section>
+
+  <!-- 4 · Rollout -->
+  <section class="screen" id="s3" aria-label="Rollout"><div class="inner">
+    <div class="rise" style="--d:0"><span class="eyebrow tp live" id="r-eyebrow"><i></i>Rolling out</span></div>
+    <h2 class="rise" style="--d:1" id="r-title">Deploying</h2>
+    <p class="sub rise" style="--d:2" id="r-sub"></p>
+    <ol class="rail rise" style="--d:3" id="rail">
+      <li data-id="canary"><span class="label">01 · Canary</span><b id="rail-canary">10% of traffic</b><span class="rs"></span></li>
+      <li data-id="watch"><span class="label">02 · Watch</span><b id="rail-watch">Durable timer</b><span class="rs"></span></li>
+      <li data-id="rollout"><span class="label">03 · Everyone</span><b>100% of traffic</b><span class="rs"></span></li>
+      <li data-id="verify"><span class="label">04 · Verify</span><b>SLO check</b><span class="rs"></span></li>
+    </ol>
+    <div class="metric rise" style="--d:4">
+      <div><div class="label">Production version</div><div class="big" data-k="ver">–</div></div>
+      <div class="side"><div class="label">Canary</div><div class="mid" data-k="canary">–</div></div>
+      <div class="side"><div class="label">p95 latency</div><div class="mid" data-k="p95">–</div></div>
+      <div class="side"><div class="label">Error rate</div><div class="mid" data-k="err">–</div></div>
+    </div>
+    <svg class="chart rise" style="--d:5" id="c3" aria-label="checkout-api p95 latency, last 2 minutes"></svg>
+    <div class="credits" id="credits" hidden>
+      <div class="rise" style="--d:0"><span class="eyebrow rr"><i></i>RocketRide · the agent</span><div class="stat" id="cr-rr"></div><p id="cr-rr-p"></p></div>
+      <div class="rise" style="--d:1"><span class="eyebrow tp"><i></i>Temporal · the deploy</span><div class="stat" id="cr-tp"></div><p id="cr-tp-p"></p></div>
+    </div>
+    <div class="again" id="again" hidden><button class="btn" id="back">Back to production</button><button class="btn" id="r-chat">Open chat</button></div>
+  </div></section>
+</main>
+
+<button class="reset" id="reset" title="End open deploys and put production back on its starting version">Reset demo</button>
+
+<aside class="act" id="act" hidden>
+  <button class="act-bar" id="act-bar" aria-expanded="false" aria-controls="act-panel">
+    <i class="act-mk"></i>
+    <span class="act-txt" id="act-txt"><b id="act-title"></b><span id="act-line"></span></span>
+    <span class="act-meta" id="act-meta"></span>
+    <svg class="act-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 10l4.5-4.5 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+  </button>
+  <div class="act-panel" id="act-panel" role="dialog" aria-label="Release Commander">
+    <div class="act-head">
+      <div class="act-tabs" role="tablist">
+        <button role="tab" id="tab-chat" aria-selected="true">Chat</button>
+        <button role="tab" id="tab-feed" aria-selected="false">Activity<em id="tab-feed-n"></em></button>
+      </div>
+      <button class="act-x" id="act-x" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.6"/></svg></button>
+    </div>
+    <div class="act-pane" id="pane-chat">
+      <div class="chat" id="chat"></div>
+      <div class="act-sugg" id="act-sugg"></div>
+      <form class="act-form" id="chat-form"><input id="chat-q" autocomplete="off" maxlength="500" placeholder="Message Release Commander"><button aria-label="Send"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h11M9 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button></form>
+    </div>
+    <div class="act-pane" id="pane-feed" hidden>
+      <section class="act-next"><div class="label">What happens next</div><div id="act-next"></div><div class="act-wf" id="act-wf" hidden></div></section>
+      <div class="act-row live" id="act-live" hidden><time>now</time><i></i><div><div class="tt"><b></b><span class="src"></span></div><div class="ss"></div></div></div>
+      <ol class="act-feed" id="act-feed"></ol>
+    </div>
+  </div>
+</aside>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const $$ = (sel) => document.querySelectorAll(sel);
+const ENDED = ['LIVE', 'STOPPED', 'EXPIRED', 'NEEDS_HUMAN', 'ROLLED_BACK'];
+const CHECKS = [['changes', 'What changed'], ['quality', 'Tests and security'], ['production', 'Production health'], ['brief', 'Risk and recommendation']];
+const HINT = { changes: 'Reading the pull requests merged since production', quality: 'Reading CI, the security scan and staging', production: 'Reading production health and the deploy policy', brief: 'Weighing the risk against the deploy policy' };
+const DONE = { changes: 'Changes read', quality: 'Tests and security checked', production: 'Production checked', brief: 'Recommendation ready' };
+const SLO = 500;
+const KEY = 'release-commander';
+const TEAMS = { engineering: 'Engineering team', devops: 'DevOps team', gtm: 'GTM team' };
+const APPROVER_ROLE = 'the lead engineer';  // how the panel refers to the approver before anyone has answered
+let S = blank();
+const C = { chat: [], sending: false, suggSig: '' };  // the chat outlives a single deploy, not a page reload
+const A = { open: false, tab: 'chat' };
+function blank() { return { wid: null, screen: -1, ops: null, d: null, wasOnline: null, crashStep: null, resumed: false, deciding: false, evSig: '', events: [], feedKeys: null, seen: 0, toasts: [], round: 0 }; }
+
+// ---------- helpers
+function store(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} }
+function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+store(KEY + '.chat', null);  // drop a chat saved by an earlier version of this page
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || res.statusText);
+  return body;
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function linkify(t) {
+  return esc(t).replace(/https?:\/\/[^\s<]+/g, (u) => {
+    const tail = (u.match(/[.,;:!?)\]]+$/) || [''])[0], url = tail ? u.slice(0, -tail.length) : u;
+    return `<a href="${url}" target="_blank" rel="noopener">${url.replace(/^https?:\/\//, '')}</a>${tail}`;
+  });
+}
+function dur(sec) { sec = Math.max(0, Math.round(sec)); return sec < 60 ? `${sec} s` : `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, '0')}s`; }
+function clockFmt(sec) { sec = Math.max(0, Math.floor(sec)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; }
+function since(a, b) { return ((b ? Date.parse(b) : Date.now()) - Date.parse(a)) / 1000; }
+function ago(epoch) {
+  const s = Date.now() / 1000 - epoch;
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  const d = Math.floor(s / 86400); return `${d} day${d === 1 ? '' : 's'} ago`;
+}
+function hms(t) { return new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }); }
+function step(p, id) { return p.steps.find((s) => s.id === id) || {}; }
+function outputs(p) { return Object.fromEntries(p.steps.map((s) => [s.id, s.output || null])); }
+function via(d) { return d.via === 'Slack' ? 'in Slack' : 'in the app'; }
+function bump(v) { v = v || 'v3'; return /\.\d+$/.test(v) ? v.replace(/(\d+)$/, (n) => String(+n + 1)) : v + '.0.1'; }
+function nextMajor(v) { const m = String(v || '').match(/^v(\d+)/); return m ? `v${+m[1] + 1}` : 'v4'; }
+function policy() { return (S.ops && S.ops.policy) || { required: 1, approvers: [], via: 'this app', canary_percent: 10, watch_secs: 15 }; }
+function approverName() {
+  const q = new URLSearchParams(location.search).get('name'); if (q) return q;
+  const first = policy().approvers.find((a) => !a.startsWith('#'));
+  return first || 'Release owner';
+}
+function rejection(p) { const r = p.history.filter((h) => h.outcome === 'rejected'); return r[r.length - 1]; }
+
+// ---------- screens
+function go(n) {
+  if (S.screen === n) return;
+  S.screen = n;
+  $$('.screen').forEach((el, i) => { el.classList.toggle('on', i === n); el.classList.toggle('past', i < n); });
+  $$('#nav li').forEach((el, i) => (el.className = i < n ? 'done' : i === n ? 'on' : ''));
+}
+function screenFor(p) {
+  if (p.status === 'CHECKING') return 1;
+  if (p.status === 'WAITING_APPROVAL' || p.status === 'CHANGES_REQUESTED') return 2;
+  return 3;
+}
+
+// ---------- checkout-api latency: the app samples it once a second, so the chart is full as soon as the page opens
+function chart(svg, marks = []) {
+  const W = svg.clientWidth, H = svg.clientHeight, hist = (S.ops && S.ops.history) || []; if (!W) return;
+  const win = 120000, now = hist.length ? hist[hist.length - 1].t : Date.now();
+  const data = hist.filter((p) => now - p.t <= win).map((p) => ({ t: p.t, v: p.p95_ms }));
+  const top = 16, bot = H - 22, max = Math.max(SLO * 1.25, ...data.map((p) => p.v)) * 1.08;
+  const x = (t) => W - ((now - t) / win) * W, y = (v) => bot - (v / max) * (bot - top);
+  let g = `<defs><linearGradient id="fade-${svg.id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#111" stop-opacity=".06"/><stop offset="1" stop-color="#111" stop-opacity="0"/></linearGradient></defs><line class="ax" x1="0" x2="${W}" y1="${bot}" y2="${bot}"/>`;
+  for (let s = 0; s <= 120; s += 30) {
+    const anchor = s === 0 ? 'end' : s === 120 ? 'start' : 'middle';
+    g += `<text class="tk" x="${(W - (s / 120) * W).toFixed(1)}" y="${H - 4}" text-anchor="${anchor}">${s === 0 ? 'now' : `−${s}s`}</text>`;
+  }
+  g += `<line class="slo" x1="0" x2="${W}" y1="${y(SLO).toFixed(1)}" y2="${y(SLO).toFixed(1)}"/><text class="tk" x="0" y="${(y(SLO) - 7).toFixed(1)}">SLO ${SLO} ms · p95 latency</text>`;
+  for (const m of marks) {
+    const mx = x(m.t); if (mx < 0 || mx > W) continue;
+    const flip = mx > W - 90;
+    g += `<line class="mk" x1="${mx.toFixed(1)}" x2="${mx.toFixed(1)}" y1="${top - 4}" y2="${bot}"/><text class="mkt" x="${(flip ? mx - 6 : mx + 6).toFixed(1)}" y="${top + 6}" text-anchor="${flip ? 'end' : 'start'}">${m.label}</text>`;
+  }
+  if (data.length > 1) {
+    const xy = (p) => `${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`;
+    g += `<polygon fill="url(#fade-${svg.id})" points="${x(data[0].t).toFixed(1)},${bot} ${data.map(xy).join(' ')} ${x(data[data.length - 1].t).toFixed(1)},${bot}"/>`;
+    let run = [data[0]], bad = data[0].v >= SLO;
+    const flush = () => { if (run.length > 1) g += `<polyline class="ln ${bad ? 'bad' : 'ok'}" points="${run.map(xy).join(' ')}"/>`; };
+    for (let i = 1; i < data.length; i++) { run.push(data[i]); const b = data[i].v >= SLO; if (b !== bad) { flush(); run = [data[i]]; bad = b; } }
+    flush();
+    const last = data[data.length - 1];
+    g += `<rect class="end ${last.v >= SLO ? 'bad' : 'ok'}" x="${(x(last.t) - 4).toFixed(1)}" y="${(y(last.v) - 4).toFixed(1)}" width="8" height="8"/>`;
+  }
+  svg.innerHTML = g;
+}
+
+// ---------- 1 · production
+const DEP_ST = { live: ['Live', 'live'], replaced: ['Replaced', ''], 'rolled back': ['Rolled back', 'back'] };
+function renderProduction(o) {
+  const pr = o.production, good = pr.p95_ms < pr.slo_ms && pr.error_rate_pct < pr.slo_error_pct;
+  $('p-eyebrow').className = 'eyebrow live ' + (good ? 'green' : 'red');
+  $('p-title').textContent = good ? 'Production is healthy.' : 'Production is unhealthy.';
+  $('p-slo').innerHTML = `${pr.slo_ms}<small>ms</small> · ${pr.slo_error_pct}<small>%</small>`;
+  const deps = pr.deploys.map((x) => { const [t, c] = DEP_ST[x.status] || [x.status, '']; return `<div><span class="v">${esc(x.version)}</span><span class="when">${ago(x.at)}</span><span class="st"><b class="${c}">${t}</b>${esc(x.note)}</span></div>`; }).join('');
+  if ($('p-deps').dataset.h !== deps) { $('p-deps').dataset.h = deps; $('p-deps').innerHTML = deps; }
+  const pol = o.policy, names = pol.approvers.length ? pol.approvers.join(', ') : 'any approver';
+  const rows = [
+    ['Approval', `<b>${pol.required} of ${Math.max(pol.required, pol.approvers.length || 1)}</b> · ${esc(names)} in ${esc(pol.via)}`],
+    ['Rollout', `${pol.canary_percent}% canary → ${pol.watch_secs} s watch → 100%`],
+    ['Rollback', `Automatic if p95 &gt; ${pr.slo_ms} ms or errors &gt; ${pr.slo_error_pct}%`],
+    ['Runs on', 'RocketRide agent · Temporal workflow'],
+  ].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  if ($('p-pol').dataset.h !== rows) { $('p-pol').dataset.h = rows; $('p-pol').innerHTML = rows; }
+}
+$('p-chat').onclick = () => openChat();
+
+// ---------- 2 · checks
+function buildPlan() {
+  $('plan').innerHTML = CHECKS.map(([id, title], i) => `<li class="row pending" data-id="${id}"><span class="n">0${i + 1}</span><span class="mk"></span><span class="title">${title}</span><span class="find"></span><span class="meta"></span><span class="bar"></span></li>`).join('');
+}
+function finding(s) {
+  const o = s.output || {};
+  if (s.id === 'changes') return `<b>${esc(o.count ?? '?')} pull requests</b> · ${esc((o.highlights || []).slice(0, 2).join(' · '))}${o.migration ? ' · <b>DB migration</b>' : ''}`;
+  if (s.id === 'quality') return `Tests <b>${esc(o.tests || '?')}</b> · ${esc(o.security || '')}`;
+  if (s.id === 'production') return `<b>${esc(o.current_version || '?')}</b> ${o.healthy === false ? '<span class="red">unhealthy</span>' : 'healthy'} · p95 ${esc(o.p95_ms ?? '?')} ms · error budget ${esc(o.error_budget_left_pct ?? '?')}% left`;
+  if (s.id === 'brief') return `Risk <b>${esc(o.risk || '?')}</b> · recommends <b>${esc(o.recommendation || '?')}</b>`;
+  return esc(s.summary || '');
+}
+function running(p) { const r = p && p.steps.find((s) => s.status === 'running' && s.by === 'agent'); return r ? r.title : null; }
+function renderPlan(d) {
+  const p = d.progress, pend = d.pending[0], live = d.progress_is_live;
+  if (S.round !== p.round) { S.round = p.round; buildPlan(); }
+  const next = p.steps.find((s) => s.by === 'agent' && s.status === 'pending');
+  for (const s of p.steps.filter((x) => x.by === 'agent')) {
+    const row = document.querySelector(`#plan [data-id="${s.id}"]`); if (!row) continue;
+    const inFlight = s.status === 'running' && pend && pend.activity === 'agent_step';
+    let st = s.status;
+    if (st === 'running' && !live && pend && pend.last_heartbeat_secs_ago != null) st = 'stalled';
+    if (st === 'pending' && p.paused && p.status === 'CHECKING' && next === s && !running(p)) st = 'held';
+    row.className = 'row ' + st;
+    let html = '';
+    if (s.status === 'done') html = finding(s);
+    else if (st === 'stalled') html = '<span class="red">Waiting for a worker. Nothing is lost.</span>';
+    else if (st === 'held') html = '<span class="hint">Paused from chat. Say “resume” to continue.</span>';
+    else if (st === 'running') html = `<span class="hint">${HINT[s.id]}…</span>`;
+    else if (s.status === 'skipped') html = '<span class="hint">Skipped</span>';
+    const f = row.querySelector('.find');
+    if (f.dataset.h !== html) { f.dataset.h = html; f.innerHTML = html; f.classList.remove('fresh'); void f.offsetWidth; f.classList.add('fresh'); }
+    const attempt = inFlight && pend.attempt > 1 ? pend.attempt : s.attempts > 1 ? s.attempts : 0;
+    const t = st === 'stalled' ? 'paused' : st === 'held' ? 'held' : s.started_at ? dur(since(s.started_at, s.ended_at)) : '';
+    row.querySelector('.meta').innerHTML = (attempt ? `<em>attempt ${attempt}</em>` : '') + t;
+  }
+  const done = step(p, 'brief').status === 'done', paused = p.paused && p.status === 'CHECKING';
+  $('i-eyebrow').className = 'eyebrow ' + (paused ? 'amber live' : done ? 'green' : 'rr live');
+  $('i-eyebrow').lastChild.textContent = paused ? 'Paused from chat' : done ? 'Checks done' : `RocketRide agent · checking ${p.version}`;
+  $('i-title').textContent = paused ? (running(p) ? `Pausing after “${running(p)}”` : `Paused. Nothing is lost.`) : done ? 'Asking for approval' : `Checking ${p.version}`;
+  const meta = `${esc(d.workflow_id)} · durable workflow on Temporal · <a href="${esc(d.temporal_link)}" target="_blank" rel="noopener">Open in Temporal ↗</a>`;
+  if ($('i-meta').dataset.h !== meta) { $('i-meta').dataset.h = meta; $('i-meta').innerHTML = meta; }
+  const r = p.round > 1 && rejection(p);
+  $('i-round').hidden = !r;
+  if (r) $('i-round').innerHTML = `<b>Round ${p.round}.</b> ${esc(r.version)} was rejected by ${esc(r.approver)} ${via(r)}: “${esc(r.feedback)}”${r.fix && r.fix.done_by ? ` Done by <b>${esc(r.fix.done_by)}</b> (${esc(r.fix.team_label)}).` : ''} Same workflow; the agent has the feedback.`;
+  const t0 = step(p, 'changes').started_at || d.started_at;
+  $('clock').textContent = clockFmt(since(t0, step(p, 'brief').ended_at));
+}
+function renderWorker() {
+  const w = S.ops.worker, el = $('worker');
+  let cls = 'worker', title, sub;
+  if (!w.online) { cls += ' down'; title = 'Worker killed'; sub = 'The deploy is safe in Temporal. Start a new worker and it carries on.'; }
+  else if (S.resumed) { cls += ' back'; title = 'A new worker took over'; sub = S.crashStep ? `Temporal resumed at “${S.crashStep}”. Finished checks were kept, not re-run.` : 'Temporal resumed the deploy. Finished checks were kept.'; }
+  else { title = 'Temporal worker running'; sub = `pid ${w.pid} · every finished check is saved in workflow history`; }
+  if (el.className !== cls) el.className = cls;
+  $('w-title').textContent = title; $('w-sub').textContent = sub;
+  $('kill').hidden = !w.online; $('start').hidden = w.online;
+}
+$('kill').onclick = async () => { $('kill').disabled = true; S.crashStep = running(S.d && S.d.progress); try { await api('/api/ops/worker/kill', { method: 'POST' }); } catch (e) {} $('kill').disabled = false; };
+$('start').onclick = async () => { $('start').disabled = true; try { await api('/api/ops/worker/start', { method: 'POST' }); } catch (e) {} $('start').disabled = false; };
+
+// ---------- 3 · approval
+function approverRows(p) {
+  const n = p.notice || {}, names = n.approvers && n.approvers.length ? n.approvers : policy().approvers.filter((x) => !x.startsWith('#'));
+  const rows = names.map((name) => ({ name, d: p.decisions.find((x) => x.approver === name), where: n.sent ? 'Slack DM' : 'In this app' }));
+  for (const x of p.decisions) if (!names.includes(x.approver)) rows.push({ name: x.approver, d: x });
+  if (!rows.length) rows.push({ name: 'Any approver', d: null, where: n.sent ? `Slack · ${n.channel_name}` : 'In this app' });
+  return rows;
+}
+function renderDecide(d) {
+  const p = d.progress, a = p.approval; if (!a) return;
+  const o = outputs(p), n = p.notice || {}, rej = p.status === 'CHANGES_REQUESTED' ? rejection(p) : null, waiting = p.status === 'WAITING_APPROVAL';
+  $('d-eyebrow').className = 'eyebrow ' + (rej ? 'red' : 'amber live');
+  $('d-eyebrow').lastChild.textContent = rej ? 'Changes requested' : `Approval needed${p.round > 1 ? ` · round ${p.round}` : ''}`;
+  $('d-title').textContent = rej ? `Rejected by ${rej.approver} ${via(rej)}.` : `Deploy ${a.to_version} to production?`;
+  $('d-ver').className = 'ver rise' + (rej ? ' rej' : '');
+  $('d-from').textContent = a.from_version; $('d-to').textContent = a.to_version;
+  $('d-fb').hidden = !rej; $('d-cause').hidden = !!rej; $('d-appr-wrap').hidden = !!rej;
+  renderFix(d);
+  if (rej) { $('d-fb-label').textContent = `Feedback · ${hms(rej.at)}`; $('d-fb-text').textContent = `“${rej.feedback}”`; }
+  else $('d-cause').textContent = a.summary || '';
+  const ap = step(p, 'approval'), rows = approverRows(p);
+  $('d-appr-label').textContent = `Approvers · ${p.required} of ${Math.max(p.required, rows.length)} needed`;
+  const ah = rows.map((r) => {
+    const cls = r.d ? (r.d.decision === 'approve' ? 'ok' : 'no') : 'wait';
+    const txt = r.d ? `${r.d.decision === 'approve' ? 'Approved' : 'Rejected'} ${via(r.d)} · ${hms(r.d.at)}` : `${r.where} · waiting ${ap.started_at ? clockFmt(since(ap.started_at)) : ''}`;
+    return `<div class="ap ${cls}"><i></i><b>${esc(r.name)}</b><span>${esc(txt)}</span></div>`;
+  }).join('');
+  if ($('d-appr').dataset.h !== ah) { $('d-appr').dataset.h = ah; $('d-appr').innerHTML = ah; }
+  const mine = p.decisions.some((x) => x.approver === approverName());
+  $('d-btns').hidden = !waiting || !$('d-rej').hidden;
+  if (!waiting) $('d-rej').hidden = true;
+  $('approve').disabled = $('reject').disabled = S.deciding || mine;
+  $('d-chat-wrap').hidden = true;
+  if (!S.deciding) {
+    let note;
+    if (rej) {
+      const f = p.fix || {}, sl = f.slack || {};
+      note = f.status === 'assigned' || f.status === 'in_progress'
+        ? `${sl.sent ? `${sl.app ? `${esc(sl.app)} sent` : 'Sent'} the task to <b>${esc(sl.channel_name)}</b> in Slack. <a href="${esc(sl.permalink)}" target="_blank" rel="noopener">Open ↗</a> ` : ''}When it is marked done, the agent checks the release again and asks for approval again.`
+        : 'The workflow is still open in Temporal, waiting for the fix. To end it, tell the agent <b>“stop”</b>.';
+    }
+    else {
+      note = 'The workflow is waiting in Temporal. Nothing runs until the approvers answer.';
+      if (n.sent) note += ` Sent to <b>${esc(n.channel_name)}</b> in Slack. <a href="${esc(n.permalink)}" target="_blank" rel="noopener">Open ↗</a>`;
+      else if (S.ops && S.ops.slack.enabled && !n.reason) note += ' Sending to Slack…';
+      if (p.paused) note += ' <b>Paused from chat:</b> an approval still counts, and the rollout waits for “resume”.';
+    }
+    if ($('d-note').dataset.h !== note) { $('d-note').dataset.h = note; $('d-note').innerHTML = note; }
+  }
+  const ch = o.changes || {}, q = o.quality || {}, pr = o.production || {}, br = o.brief || {};
+  const ev = [['Changes', `<b>${esc(ch.count ?? '?')} pull requests</b> · ${esc((ch.highlights || []).join(' · '))}`]];
+  if ((ch.risky || []).length) ev.push(['Watch', ch.risky.map((r) => `<b>${esc(r.pr)}</b> ${esc(r.why)}`).join('<br>')]);
+  ev.push(['Tests', esc(q.tests || '?')], ['Security', esc(q.security || '?')], ['Staging', esc(q.staging || '?')]);
+  ev.push(['Production', `<b>${esc(pr.current_version || '?')}</b> ${pr.healthy === false ? 'unhealthy' : 'healthy'} · error budget ${esc(pr.error_budget_left_pct ?? '?')}% left${pr.change_freeze ? ' · <b>change freeze</b>' : ''}`]);
+  ev.push(['Agent', `Risk <b>${esc(br.risk || '?')}</b> · recommends <b>${esc(br.recommendation || '?')}</b>`]);
+  const sig = JSON.stringify(ev);
+  if (sig !== S.evSig) { S.evSig = sig; $('evidence').innerHTML = ev.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join(''); }
+}
+function renderFix(d) {
+  const p = d.progress, f = p.fix, el = $('d-fix');
+  el.hidden = !(p.status === 'CHANGES_REQUESTED' && f);
+  if (el.hidden) { S.fxTeam = null; return; }
+  const st = f.status;
+  $('fx-q').textContent = st === 'routing' ? 'Finding who should fix it' : st === 'unassigned' ? 'Who should fix it?' : st === 'assigned' ? 'Fix assigned' : st === 'in_progress' ? 'Fix in progress' : 'Fix done';
+  const what = st === 'routing'
+    ? '<span class="wait">Matching the feedback to a pull request <span class="dots"><i></i><i></i><i></i></span></span>'
+    : `${f.pr ? `<b>${esc(f.pr)}</b> ${esc(f.title)} · ${esc(f.author)}` : '<b>No single pull request</b>'}<span class="why">${esc(f.task)}${f.why && st === 'unassigned' ? ` · ${esc(f.why)}` : ''}</span>`;
+  if ($('fx-what').dataset.h !== what) { $('fx-what').dataset.h = what; $('fx-what').innerHTML = what; }
+  $('fx-teams').hidden = st !== 'unassigned' || !!S.fxTeam;
+  $('fx-form').hidden = st !== 'unassigned' || !S.fxTeam;
+  const open = st === 'assigned' || st === 'in_progress';
+  $('fx-prog').hidden = !open && st !== 'done';
+  for (const b of $('fx-teams').querySelectorAll('button')) {
+    const sug = b.dataset.team === f.suggested, html = TEAMS[b.dataset.team] + (sug ? '<small>suggested</small>' : '');
+    if (b.innerHTML !== html) { b.innerHTML = html; b.className = 'btn sm' + (sug ? ' sug' : ''); }
+  }
+  if (open || st === 'done') {
+    $('fx-ap').className = 'ap ' + (st === 'done' ? 'ok' : 'wait');
+    $('fx-who').textContent = f.assignee;
+    $('fx-st').textContent = st === 'done' ? `Done by ${f.done_by} · ${hms(f.done_at)}`
+      : st === 'in_progress' ? `${f.team_label} · in progress ${clockFmt(since(f.started_at))}` : `${f.team_label} · not started`;
+    $('fx-start').hidden = st !== 'assigned';
+    $('fx-done').hidden = !open;
+  }
+}
+$('fx-teams').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  S.fxTeam = b.dataset.team; $('fx-name-label').textContent = `Who on the ${TEAMS[S.fxTeam]}?`; $('fx-name').value = '';
+  renderFix(S.d); $('fx-name').focus();
+};
+$('fx-back').onclick = () => { S.fxTeam = null; renderFix(S.d); };
+function fixError(e) { $('d-note').dataset.h = 'x'; $('d-note').innerHTML = `<span class="red">Not recorded: ${esc(e.message)}</span>`; }
+$('fx-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $('fx-name').value.trim(); if (!name) { $('fx-name').focus(); return; }
+  $('fx-assign').disabled = true;
+  try { await api(`/api/deploy/${S.wid}/assign`, { method: 'POST', body: JSON.stringify({ team: S.fxTeam, name }) }); S.fxTeam = null; $('d-note').dataset.h = ''; }
+  catch (err) { fixError(err); }
+  $('fx-assign').disabled = false; tick();
+};
+$('fx-start').onclick = async () => {
+  $('fx-start').disabled = true;
+  try { await api(`/api/deploy/${S.wid}/fix-start`, { method: 'POST', body: '{}' }); $('d-note').dataset.h = ''; }
+  catch (err) { fixError(err); }
+  $('fx-start').disabled = false; tick();
+};
+$('fx-done').onclick = async () => {
+  $('fx-done').disabled = true;
+  try { await api(`/api/deploy/${S.wid}/fix-done`, { method: 'POST', body: '{}' }); $('d-note').dataset.h = ''; }
+  catch (err) { fixError(err); }
+  $('fx-done').disabled = false; tick();
+};
+
+async function decide(decision, feedback = '') {
+  S.deciding = true; $('approve').disabled = $('reject').disabled = $('d-rej-send').disabled = true;
+  $('d-note').dataset.h = ''; $('d-note').textContent = 'Recording the decision in Temporal…';
+  try {
+    await api(`/api/deploy/${S.wid}/review`, { method: 'POST', body: JSON.stringify({ decision, approver: approverName(), feedback }) });
+    $('d-rej').hidden = true;
+  } catch (e) { $('d-note').dataset.h = 'x'; $('d-note').innerHTML = `<span class="red">Not recorded: ${esc(e.message)}</span>`; }
+  S.deciding = false; $('d-rej-send').disabled = false;
+  tick();
+}
+$('approve').onclick = () => decide('approve');
+$('reject').onclick = () => { $('d-rej').hidden = false; $('d-btns').hidden = true; $('d-rej-text').focus(); };
+$('d-rej-cancel').onclick = () => { $('d-rej').hidden = true; if (S.d) renderDecide(S.d); };
+$('d-rej').onsubmit = (e) => { e.preventDefault(); const t = $('d-rej-text').value.trim(); if (!t) { $('d-rej-text').focus(); return; } $('d-rej-text').value = ''; decide('reject', t); };
+$('d-chat').onclick = () => openChat();
+
+// ---------- 4 · rollout
+function railCell(id, cls, rs) {
+  const li = document.querySelector(`#rail [data-id="${id}"]`); if (!li) return;
+  li.className = cls; li.querySelector('.rs').textContent = rs;
+}
+function renderRollout(d) {
+  const p = d.progress, st = p.status, pol = policy(), v = p.version, pend = d.pending[0];
+  const cn = step(p, 'canary'), wt = step(p, 'watch'), ro = step(p, 'rollout'), vf = step(p, 'verify'), ap = step(p, 'approval');
+  const approvers = p.decisions.filter((x) => x.decision === 'approve');
+  const who = approvers.map((x) => `${x.approver} ${via(x)}`).join(', ');
+  const retrying = pend && pend.activity === 'deploy' && pend.attempt > 1;
+  let eye, tone, title, sub;
+  if (st === 'LIVE') { tone = 'green'; eye = 'Live'; title = `${v} is live in production.`; sub = `Approved by ${who} · ${dur(since(d.started_at, vf.ended_at))} from “deploy” to live${p.round > 1 ? ` · ${p.round} rounds, one workflow` : ''}.`; }
+  else if (st === 'STOPPED') {
+    tone = 'red'; eye = 'Stopped from chat'; const rolled = /rolled back/.test((p.result && p.result.after) || '');
+    title = rolled ? 'Stopped. The canary was rolled back.' : 'Stopped. Nothing was deployed.';
+    sub = `${p.stop_note ? `“${p.stop_note}”. ` : ''}Production stays on ${(S.ops && S.ops.production.version) || 'its current version'}.`;
+  }
+  else if (st === 'EXPIRED') { tone = 'red'; eye = 'Expired'; title = 'Nobody answered.'; sub = `${(p.result && p.result.reason) || 'No decision in time'}. Nothing was deployed.`; }
+  else if (st === 'ROLLED_BACK') { tone = 'red'; eye = 'Rolled back'; title = 'The canary was unhealthy.'; sub = 'Temporal rolled it back automatically. Production is unchanged.'; }
+  else if (st === 'NEEDS_HUMAN') { tone = 'red'; eye = 'Needs a person'; title = 'Handed to the release owner.'; sub = (p.result && p.result.reason) || 'The workflow could not finish this one safely.'; }
+  else if (p.paused && cn.status === 'done' && ro.status === 'pending') { tone = 'amber live'; eye = 'Paused from chat'; title = `${v} holds at ${pol.canary_percent}%.`; sub = 'The canary keeps running. Say “resume” to roll out to everyone, or “stop” to roll it back.'; }
+  else if (cn.status !== 'done') { tone = 'tp live'; eye = 'Canary'; title = `Deploying ${v}`; sub = retrying ? `The deploy API failed (attempt ${pend.attempt}). Temporal retries with the same idempotency key, so it deploys once.` : `Approved by ${who}. ${pol.canary_percent}% of traffic first.`; }
+  else if (wt.status === 'running') { tone = 'tp live'; eye = 'Watching the canary'; title = `${v} on ${pol.canary_percent}% of traffic`; sub = `A durable timer: ${Math.max(0, Math.ceil(pol.watch_secs - since(wt.started_at)))} s, then p95 and errors against the SLO.${p.stop_note ? ' Stopping: the canary is rolled back.' : ''}`; }
+  else if (ro.status !== 'done') { tone = 'tp live'; eye = 'Rolling out'; title = `${v} to everyone`; sub = 'The canary was healthy. Temporal calls the deploy API for 100%.'; }
+  else { tone = 'tp live'; eye = 'Verifying'; title = `Checking ${v}`; sub = 'p95 and errors against the SLO.'; }
+  $('r-eyebrow').className = 'eyebrow ' + tone; $('r-eyebrow').lastChild.textContent = eye;
+  $('r-title').textContent = title; $('r-sub').textContent = sub;
+
+  $('rail').hidden = !cn.started_at;
+  $('rail-canary').textContent = `${pol.canary_percent}% of traffic`; $('rail-watch').textContent = `${pol.watch_secs} s durable timer`;
+  const co = cn.output || {}, wo = wt.output || {}, roo = ro.output || {}, vo = vf.output || {};
+  const cls = (s) => (s.status === 'skipped' ? '' : s.status === 'pending' && p.paused && cn.status === 'done' ? 'held' : s.status || '');
+  railCell('canary', cls(cn), cn.status === 'done' ? `${co.deploy_id || ''}${cn.attempts > 1 ? ` · attempt ${cn.attempts}` : ''}` : cn.status === 'running' ? (retrying ? `attempt ${pend.attempt} · retrying` : 'calling the deploy API') : '');
+  railCell('watch', cls(wt), wt.status === 'running' ? `${Math.max(0, Math.ceil(pol.watch_secs - since(wt.started_at)))} s left` : wo.p95_ms ? `p95 ${wo.p95_ms} ms · errors ${wo.error_rate_pct}%` : wt.status === 'failed' ? (wt.summary || '') : '');
+  railCell('rollout', cls(ro), ro.status === 'done' ? `${roo.deploy_id || ''}${ro.attempts > 1 ? ` · attempt ${ro.attempts}` : ''}` : ro.status === 'running' ? 'calling the deploy API' : '');
+  railCell('verify', cls(vf), vo.p95_ms ? `p95 ${vo.p95_ms} ms · errors ${vo.error_rate_pct}%` : '');
+
+  const live = st === 'LIVE';
+  $('credits').hidden = !live; $('again').hidden = !ENDED.includes(st); $('r-chat').hidden = A.open;
+  if (live) {
+    const o = outputs(p), t0 = Date.parse(d.started_at), t1 = Date.parse(vf.ended_at);
+    const crashes = ((S.ops && S.ops.outages) || []).filter((x) => Date.parse(x.down_at) >= t0 - 1000 && Date.parse(x.down_at) <= t1).length;
+    const retried = cn.attempts > 1 || ro.attempts > 1;
+    $('cr-rr').textContent = `Checked in ${dur(since(step(p, 'changes').started_at, step(p, 'brief').ended_at))}`;
+    $('cr-rr-p').textContent = `Read ${(o.changes && o.changes.count) || 'the'} pull requests, CI, staging and production, and briefed ${approvers.map((x) => x.approver).join(', ') || 'the approver'}${p.round > 1 ? `. In round ${p.round} it had the rejection feedback` : ''}.`;
+    $('cr-tp').textContent = p.round > 1 ? 'Rejected, fixed, live' : crashes ? `${crashes} crash${crashes === 1 ? '' : 'es'} survived` : 'Nothing lost';
+    const fixed = p.history.map((h) => h.fix).filter((f) => f && f.done_by).map((f) => `${f.done_by} (${f.team_label})`);
+    $('cr-tp-p').textContent = `One workflow from “deploy” to live${p.round > 1 ? `, across ${p.round} rounds` : ''}${fixed.length ? `, with the fix done by ${fixed.join(', ')}` : ''}. Waited ${dur(since(ap.started_at, ap.ended_at))} for approval${crashes ? `, survived ${crashes === 1 ? 'a worker crash' : crashes + ' worker crashes'}` : ''}, and deployed once${retried ? ', although the deploy API failed first' : ''}.`;
+  }
+  const marks = [];
+  if (cn.ended_at) marks.push({ t: Date.parse(cn.ended_at), label: `canary ${pol.canary_percent}%` });
+  if (ro.ended_at) marks.push({ t: Date.parse(ro.ended_at), label: '100%' });
+  chart($('c3'), marks);
+}
+$('back').onclick = () => restart(false);
+$('r-chat').onclick = () => openChat();
+
+// ---------- activity: what happened, what is happening now, and what happens next. All of it comes from the
+// workflow state in Temporal, so it is the same after a refresh, and it shows what happens in Slack too.
+const SRC = { rr: ['RocketRide', 'var(--rr)'], tp: ['Temporal', 'var(--tp)'], slack: ['Slack', 'var(--ink)'], app: ['Approver', 'var(--amber)'], chat: ['Chat', 'var(--rr)'], owner: ['Release owner', 'var(--amber)'], team: ['Assignee', 'var(--green)'] };
+const TONE = { red: 'var(--red)', green: 'var(--green)', amber: 'var(--amber)', rr: 'var(--rr)', tp: 'var(--tp)' };
+
+function slackTo(n) { return `${n.messages && n.messages.some((m) => m.dm) ? 'Direct message to' : 'Posted in'} <b>${esc(n.channel_name)}</b>${n.permalink ? ` · <a href="${esc(n.permalink)}" target="_blank" rel="noopener">Open ↗</a>` : ''}`; }
+function lastEnd(p) { const e = p.steps.map((s) => s.ended_at).filter(Boolean).sort(); return e[e.length - 1]; }
+
+function feedEvents(d) {
+  const p = d.progress, ev = [], pol = policy();
+  const add = (t, src, title, sub = '', tone = '', tag = '') => { if (t) ev.push({ t: typeof t === 'number' ? t : Date.parse(t), src, title, sub, tone, tag }); };
+  const rounds = [...(p.past || []), { round: p.round, version: p.version, steps: p.steps, notice: p.notice }];
+  add(d.started_at, 'tp', 'Deploy started', `${esc(rounds[0].version)} · a durable workflow on Temporal`);
+  for (const r of rounds) {
+    const st = (id) => r.steps.find((s) => s.id === id) || {}, tag = rounds.length > 1 ? ` · round ${r.round}` : '';
+    for (const s of r.steps.filter((x) => x.by === 'agent')) {
+      if (s.status === 'done') add(s.ended_at, 'rr', DONE[s.id], finding(s) + (s.attempts > 1 ? ` · attempt ${s.attempts}` : ''), '', tag);
+      if (s.status === 'failed') add(s.ended_at, 'rr', `${s.title} failed`, esc(s.summary), 'red');
+    }
+    const ap = st('approval'), n = r.notice || {};
+    if (ap.started_at) {
+      add(ap.started_at, 'tp', 'Approval requested', `Deploy ${esc(r.version)}. The workflow waits for ${p.required} approval${p.required > 1 ? 's' : ''}.`, '', tag);
+      if (n.sent) add(ap.started_at, 'slack', 'Sent to Slack', slackTo(n));
+      else if (n.reason && S.ops && S.ops.slack.enabled) add(ap.started_at, 'slack', 'Slack message failed', 'Approve in the app instead', 'red');
+    }
+    const decs = r.round === p.round ? p.decisions : p.history.filter((h) => h.round === r.round);
+    for (const x of decs) {
+      if (x.decision === 'approve') add(x.at, x.via === 'Slack' ? 'slack' : 'app', `Approved by ${x.approver} ${via(x)}`, 'Recorded in Temporal as an Update', 'green');
+      else add(x.at, x.via === 'Slack' ? 'slack' : 'app', `Rejected by ${x.approver} ${via(x)}`, `“${esc(x.feedback)}”`, 'red');
+    }
+    if (ap.status === 'failed' && ap.ended_at) add(ap.ended_at, 'tp', esc(ap.summary || 'No decision'), 'Nothing deployed', 'red');
+  }
+  for (const h of p.history) {
+    const f = h.fix; if (!f) continue;
+    if (f.routed_at) add(f.routed_at, 'rr', f.pr ? `Feedback matched to ${f.pr}` : 'Feedback read', `${esc(f.title || f.task)}${f.suggested ? ` · suggests the ${TEAMS[f.suggested]}` : ''}`);
+    if (f.assigned_at) add(f.assigned_at, 'owner', `Assigned to ${f.assignee}`, `${esc(f.team_label)} · ${esc(f.task)}`, 'amber');
+    if (f.slack && f.slack.sent) add(f.assigned_at, 'slack', 'Fix task sent to Slack', `${f.slack.app ? `${esc(f.slack.app)} · ` : ''}${f.slack.dm ? 'direct message to' : 'posted in'} <b>${esc(f.slack.channel_name)}</b>${f.slack.permalink ? ` · <a href="${esc(f.slack.permalink)}" target="_blank" rel="noopener">Open ↗</a>` : ''}`);
+    if (f.started_at) add(f.started_at, f.started_via === 'Slack' ? 'slack' : 'team', `In progress · ${f.started_by}`, `${esc(f.team_label)} · ${f.started_via === 'Slack' ? 'clicked in Slack' : 'on the dashboard'}`, 'amber');
+    if (f.done_at) add(f.done_at, f.done_via === 'Slack' ? 'slack' : 'team', `Done by ${f.done_by}`, `${esc(f.team_label)} · the checks run again`, 'green');
+  }
+  for (const g of p.signals || []) {
+    const note = g.note ? `“${esc(g.note)}”` : '';
+    if (g.kind === 'pause') add(g.at, 'chat', 'Paused from chat', 'The agent sent a pause Signal to Temporal', 'amber');
+    if (g.kind === 'resume') add(g.at, 'chat', 'Resumed from chat', 'The agent sent a resume Signal to Temporal');
+    if (g.kind === 'stop') add(g.at, 'chat', 'Stop from chat', note || 'The agent sent a stop Signal to Temporal', 'red');
+    if (g.kind === 'retry') add(g.at, 'chat', `Retry with ${esc(g.version || p.version)}`, `${note ? note + ' · ' : ''}A new round in the same workflow`);
+  }
+  const ap = step(p, 'approval'), cn = step(p, 'canary'), wt = step(p, 'watch'), ro = step(p, 'rollout'), vf = step(p, 'verify');
+  if (ap.status === 'done') add(ap.ended_at, 'tp', 'Temporal workflow resumed', 'The rollout starts now');
+  add(cn.started_at, 'tp', 'Canary started', `Deploy API: ${pol.canary_percent}% of traffic on ${esc(p.version)}`);
+  if (cn.status === 'done') add(cn.ended_at, 'tp', `Canary: ${pol.canary_percent}% on ${esc(p.version)}`, `Deploy ${esc((cn.output || {}).deploy_id)}${cn.attempts > 1 ? ' · the first call failed; Temporal retried it with the same idempotency key' : ''}`);
+  add(wt.started_at, 'tp', 'Durable timer started', `Watching the canary for ${pol.watch_secs} s`);
+  if (wt.ended_at) add(wt.ended_at, 'tp', wt.status === 'done' ? 'Canary healthy' : 'Canary watch ended', esc(wt.summary), wt.status === 'done' ? 'green' : 'red');
+  if (ro.status === 'done') add(ro.ended_at, 'tp', `100% on ${esc(p.version)}`, `Deploy ${esc((ro.output || {}).deploy_id)}`);
+  if (vf.ended_at) add(vf.ended_at, 'tp', vf.status === 'done' ? 'Verified' : 'Not healthy', esc(vf.summary), vf.status === 'done' ? 'green' : 'red');
+  if (p.status === 'LIVE') add(lastEnd(p), 'tp', `${esc(p.version)} is live`, `${dur(since(d.started_at, lastEnd(p)))} from “deploy” to live${p.notice && p.notice.sent ? ' · Slack updated' : ''}`, 'green');
+  if (p.status === 'STOPPED') add(lastEnd(p) || Date.now(), 'tp', 'Deploy stopped', esc((p.result && p.result.after) || ''), 'red');
+  ev.push(...S.events);
+  // newest first; events at the same moment keep their order of cause and effect
+  return ev.map((e, i) => ({ ...e, i, key: e.t + '|' + e.title })).sort((a, b) => b.t - a.t || b.i - a.i);
+}
+
+function liveNow(d) {
+  const p = d.progress, n = p.notice || {}, pend = d.pending[0], pol = policy();
+  if (ENDED.includes(p.status)) return null;
+  const r = p.steps.find((s) => s.status === 'running');
+  if (S.ops && !S.ops.worker.online) return { tone: 'red', src: 'tp', title: 'Worker offline', sub: r ? `“${esc(r.title)}” waits for a worker. The deploy is safe in Temporal.` : 'The deploy is safe in Temporal.' };
+  if (p.status === 'CHANGES_REQUESTED') {
+    const rj = rejection(p), f = p.fix || {};
+    if (f.status === 'routing') return { tone: 'rr', src: 'rr', title: 'Finding who should fix it', sub: 'Matching the feedback to a pull request' };
+    if (f.status === 'assigned') return { tone: 'amber', src: 'owner', title: `Assigned · ${f.assignee}`, sub: `${esc(f.team_label)} · not started yet`, clock: since(f.assigned_at) };
+    if (f.status === 'in_progress') return { tone: 'amber', src: 'team', title: `In progress · ${f.assignee}`, sub: `${esc(f.team_label)}: ${esc(f.task)}`, clock: since(f.started_at) };
+    if (f.status === 'done') return { tone: 'green', src: 'team', title: `Done by ${f.done_by}`, sub: 'Checking the release again' };
+    return { tone: 'red', src: rj && rj.via === 'Slack' ? 'slack' : 'app', title: 'Who should fix it?', sub: `Rejected by ${esc(rj ? rj.approver : 'an approver')}. Pick a team on the screen.`, clock: rj ? since(rj.at) : null };
+  }
+  if (p.paused && (!r || r.id === 'approval')) {
+    if (r && r.id === 'approval') return { tone: 'amber', src: 'chat', title: 'Paused · waiting for approval', sub: 'An approval still counts. The rollout waits for “resume”.', clock: since(r.started_at) };
+    return { tone: 'amber', src: 'chat', title: 'Paused from chat', sub: 'Nothing runs until you say “resume”.' };
+  }
+  if (!r) return { tone: 'tp', src: 'tp', title: 'Moving to the next step', sub: '' };
+  if (r.by === 'agent') return { tone: 'rr', src: 'rr', title: p.paused ? `Pausing after “${r.title}”` : r.title, sub: `${HINT[r.id]}…` };
+  if (r.id === 'approval') {
+    const names = (n.approvers && n.approvers.length) ? n.approvers.join(', ') : n.channel_name;
+    const title = n.sent ? `Waiting for ${names} in Slack` : 'Waiting for approval';
+    const sub = S.ops && S.ops.slack.enabled && !n.sent && !n.reason ? 'Sending the request to Slack…' : 'Temporal holds the workflow. Nothing runs until someone decides.';
+    return { tone: 'amber', src: n.sent ? 'slack' : 'app', title, sub: esc(sub), clock: since(r.started_at) };
+  }
+  if (r.id === 'canary' || r.id === 'rollout') {
+    const retry = pend && pend.activity === 'deploy' && pend.attempt > 1;
+    return { tone: 'tp', src: 'tp', title: r.id === 'canary' ? `Canary: ${pol.canary_percent}% of traffic` : 'Rolling out to 100%', sub: retry ? `Attempt ${pend.attempt}. The deploy API failed; Temporal retries with the same idempotency key.` : `Calling the deploy API for ${esc(p.version)}` };
+  }
+  if (r.id === 'watch') { const left = pol.watch_secs - since(r.started_at); return { tone: 'tp', src: 'tp', title: 'Watching the canary', sub: left > 0 ? `Durable timer: ${Math.ceil(left)} s, then an SLO check` : 'Reading p95 and the error rate' }; }
+  return { tone: 'tp', src: 'tp', title: 'Verifying', sub: 'p95 and errors against the SLO' };
+}
+
+function nextInfo(d) {
+  const p = d.progress, st = p.status, pol = policy(), v = esc(p.version), names = APPROVER_ROLE;
+  if (S.ops && !S.ops.worker.online && !ENDED.includes(st)) return { text: `Start a new worker. Temporal resumes at “${esc(running(p) || 'the current step')}” and keeps every finished step.`, short: 'Start a worker to resume' };
+  if (st === 'CHANGES_REQUESTED') {
+    const f = p.fix || {};
+    if (f.status === 'assigned' || f.status === 'in_progress') return { rows: [['Done', `${esc(f.assignee)} clicks In progress, then Mark done, in Slack or here. The agent checks the release again, then asks for approval again.`], ['Stop', 'Tell the agent “stop”. Nothing is deployed.']], short: `waiting for ${f.assignee}` };
+    return { rows: [['Assign', 'Pick the team, then the person. They get the task in Slack.'], ['Done', 'The agent checks the release again, then asks for approval again.'], ['Stop', 'Tell the agent “stop”. Nothing is deployed.']], short: 'assign the fix' };
+  }
+  if (p.paused && !ENDED.includes(st)) return { text: `Nothing moves on until you say “resume”. “Stop” ends the deploy${step(p, 'canary').status === 'done' ? ' and rolls the canary back' : '; production stays as it is'}.`, short: 'say “resume” or “stop”' };
+  if (st === 'CHECKING') return { text: `When the checks are done, the approval request goes to ${names}${(S.ops && S.ops.slack.enabled) ? ' in Slack' : ''}. Nothing changes in production before that.`, short: 'checks → approval' };
+  if (st === 'WAITING_APPROVAL') return { rows: [['Approve', `Temporal rolls out ${v}: ${pol.canary_percent}% first, then everyone.`], ['Reject', 'The approver says why; the workflow waits for a fix.'], ['No reply', 'Expires after 24 hours. Nothing deployed.']], short: `approve → canary ${pol.canary_percent}%` };
+  if (st === 'LIVE') return { text: `Nothing. ${v} is live, and the deploy's full history stays in Temporal.`, short: 'Done · history kept in Temporal' };
+  if (ENDED.includes(st)) return { text: 'Nothing. Production is as it was. Ask the agent for a new deploy any time.', short: 'Production unchanged' };
+  return { text: `Canary healthy → 100% → verify. Canary unhealthy → automatic rollback.`, short: 'canary → 100% → verify' };
+}
+
+function endHead(d) {
+  const p = d.progress;
+  if (p.status === 'LIVE') return { title: `${p.version} is live`, k: TONE.green };
+  if (p.status === 'STOPPED') return { title: 'Deploy stopped', k: TONE.red };
+  return { title: p.status === 'EXPIRED' ? 'Expired · nobody answered' : p.status === 'ROLLED_BACK' ? 'Canary rolled back' : 'Needs a person', k: TONE.red };
+}
+
+function setBar(title, line, color, live, meta = '', unread = false) {
+  $('act').hidden = false;
+  $('act').style.setProperty('--c', color);
+  $('act').classList.toggle('live', live);
+  if ($('act-title').textContent !== title) { $('act-title').textContent = title; $('act-txt').classList.remove('flash'); void $('act-txt').offsetWidth; $('act-txt').classList.add('flash'); }
+  $('act-line').textContent = line;
+  $('act-meta').className = 'act-meta' + (unread ? ' unread' : ''); $('act-meta').textContent = meta;
+}
+
+// Before a deploy exists: production's state, and a pointer to the chat.
+function renderIdle() {
+  const pr = S.ops && S.ops.production;
+  if (C.sending) setBar('Release Commander is on it', 'Starting a durable workflow on Temporal', TONE.rr, true);
+  else setBar(pr ? `Production healthy · ${pr.version}` : 'Release Commander', 'Chat: tell the agent what to deploy', TONE.green, false);
+  const nh = `<p>Tell the agent which version to deploy. It checks the release, asks ${APPROVER_ROLE}${(S.ops && S.ops.slack.enabled) ? ' in Slack' : ''}, and rolls out only after approval.</p>`;
+  if ($('act-next').dataset.h !== nh) { $('act-next').dataset.h = nh; $('act-next').innerHTML = nh; }
+  $('act-wf').hidden = true; $('act-live').hidden = true; $('tab-feed-n').textContent = '';
+  if ($('act-feed').dataset.sig !== 'idle') { $('act-feed').dataset.sig = 'idle'; $('act-feed').innerHTML = '<li class="act-empty">Activity shows up here as soon as a deploy starts.</li>'; }
+  renderSugg();
+}
+
+function renderActivity(d) {
+  const p = d.progress, ev = feedEvents(d), live = liveNow(d), next = nextInfo(d);
+  // new events since the last tick: shown one by one in the bar while the panel is closed
+  let fresh = new Set();
+  if (!S.feedKeys) { S.feedKeys = new Set(ev.map((e) => e.key)); S.seen = ev.length; }
+  else {
+    const added = ev.filter((e) => !S.feedKeys.has(e.key));
+    added.forEach((e) => S.feedKeys.add(e.key));
+    fresh = new Set(added.map((e) => e.key));
+    if (!A.open) S.toasts.push(...added.slice().reverse().filter((e) => e.src !== 'rr' || e.title.startsWith(DONE.brief)));
+  }
+  if (A.open && A.tab === 'feed') S.seen = ev.length;
+
+  // the bar
+  const now = Date.now();
+  while (S.toasts.length && S.toasts[0].until && S.toasts[0].until < now) S.toasts.shift();
+  const toast = S.toasts[0]; if (toast && !toast.until) toast.until = now + 2600;
+  const head = toast ? { title: toast.title, k: toast.tone ? TONE[toast.tone] : SRC[toast.src][1] } : live ? { title: live.title, k: TONE[live.tone] } : endHead(d);
+  const unread = ev.length - S.seen;
+  if (C.sending && !A.open) setBar('Release Commander is on it', 'Reading the deploy state in Temporal', TONE.rr, true);
+  else setBar(head.title, toast ? `Just now · ${SRC[toast.src][0]}` : live ? `Next: ${next.short}` : next.short, head.k, !!live && !toast, !A.open && unread > 0 ? `${unread} new` : live && live.clock != null ? clockFmt(live.clock) : '', !A.open && unread > 0);
+  $('tab-feed-n').textContent = A.open && A.tab !== 'feed' && unread > 0 ? String(unread) : '';
+
+  // the panel: what happens next, the workflow link, the live row, then the feed
+  const nh = next.rows ? `<dl>${next.rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : `<p>${next.text}</p>`;
+  if ($('act-next').dataset.h !== nh) { $('act-next').dataset.h = nh; $('act-next').innerHTML = nh; }
+  const wf = `<span>${esc(d.workflow_id)}</span><a href="${esc(d.temporal_link)}" target="_blank" rel="noopener">Open in Temporal ↗</a>`;
+  $('act-wf').hidden = false; if ($('act-wf').dataset.h !== wf) { $('act-wf').dataset.h = wf; $('act-wf').innerHTML = wf; }
+  const lr = $('act-live'); lr.hidden = !live;
+  if (live) {
+    lr.style.setProperty('--k', TONE[live.tone]);
+    lr.querySelector('time').textContent = live.clock != null ? clockFmt(live.clock) : 'now';
+    lr.querySelector('b').textContent = live.title;
+    lr.querySelector('.src').textContent = SRC[live.src][0];
+    const ss = lr.querySelector('.ss'); if (ss.dataset.h !== live.sub) { ss.dataset.h = live.sub; ss.innerHTML = live.sub; }
+  }
+  const sig = ev.map((e) => e.key).join(',');
+  if ($('act-feed').dataset.sig !== sig) {
+    $('act-feed').dataset.sig = sig;
+    $('act-feed').innerHTML = ev.map((e) => `<li class="act-row${fresh.has(e.key) ? ' new' : ''}" style="--k:${e.tone ? TONE[e.tone] : SRC[e.src][1]};--s:${SRC[e.src][1]}"><time>${hms(e.t)}</time><i></i><div><div class="tt"><b>${esc(e.title + (e.tag || ''))}</b><span class="src">${SRC[e.src][0]}</span></div>${e.sub ? `<div class="ss">${e.sub}</div>` : ''}</div></li>`).join('');
+  }
+  renderSugg();
+}
+
+// ---------- chat: every message goes to the RocketRide agent. With a deploy open, the app sends the deploy's live
+// state from Temporal along with it, and the agent acts through its Temporal tool (start, pause, resume, stop, retry).
+function suggestions() {
+  const p = S.wid && S.d && S.d.progress;
+  if (!p) return ["What's running in production?", 'What does our deploy policy require?'];
+  if (p.result) return ['What happened?', 'Where is the Temporal workflow?', `Let's deploy ${nextMajor(p.version)}`];
+  if (p.status === 'CHANGES_REQUESTED') return p.fix && ['assigned', 'in_progress'].includes(p.fix.status) ? ['Who is fixing it?', 'What did the approver say?', 'Stop the deploy'] : ['Which pull request is this about?', 'What did the approver say?', 'Stop the deploy'];
+  if (p.paused) return ['Resume', 'Stop the deploy', "What's the status?"];
+  if (p.status === 'WAITING_APPROVAL') return ["What's the status?", 'Who has to approve?', 'Where is the Temporal workflow?'];
+  return ["What's the status?", 'Pause', 'Where is the Temporal workflow?'];
+}
+function renderSugg() {
+  const list = suggestions(), sig = list.join('|') + C.sending;
+  if (C.suggSig === sig) return;
+  C.suggSig = sig;
+  $('act-sugg').innerHTML = list.map((q) => `<button type="button"${C.sending ? ' disabled' : ''}>${esc(q)}<span>→</span></button>`).join('');
+}
+function renderChat(scroll) {
+  const box = $('chat');
+  const intro = '<p class="act-intro">Talk to <b>Release Commander</b>, the release agent on RocketRide. It starts each deploy as a durable Temporal workflow, and can pause, resume, stop or retry it.</p>';
+  box.innerHTML = (C.chat.length ? '' : intro) + C.chat.map((m) => `<div class="msg ${m.who}${m.err ? ' err' : ''}"><div class="who"><i></i>${m.who === 'you' ? 'You' : 'Release Commander · RocketRide'}</div>${m.pending
+    ? `<div class="tx wait">${esc(m.text)} <span class="dots"><i></i><i></i><i></i></span></div>`
+    : `<div class="tx">${linkify(m.text)}</div>`}</div>`).join('');
+  if (scroll) box.scrollTop = box.scrollHeight;
+  $('chat-form').querySelector('button').disabled = C.sending;
+  renderSugg();
+}
+async function sendChat(text) {
+  text = String(text || '').trim(); if (!text || C.sending) return;
+  const item = { who: 'agent', pending: true, text: S.wid ? 'Reading the deploy in Temporal' : 'On it' };
+  C.chat.push({ who: 'you', text }, item);
+  C.sending = true; renderChat(true); if (!S.wid) renderIdle();
+  try {
+    const r = await api('/api/agent', { method: 'POST', body: JSON.stringify({ text, workflow_id: S.wid }) });
+    item.text = r.answer || '(no answer)';
+    if (r.workflow_id) follow(r.workflow_id);
+  } catch (e) { item.text = 'The agent could not answer: ' + e.message; item.err = true; }
+  item.pending = false; C.sending = false; renderChat(true);
+  tick();
+}
+$('chat-form').onsubmit = (e) => { e.preventDefault(); const q = $('chat-q').value; $('chat-q').value = ''; sendChat(q); };
+$('act-sugg').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.disabled) sendChat(b.firstChild.textContent); };
+
+function setOpen(open) {
+  A.open = open; $('act').classList.toggle('open', open); $('act-bar').setAttribute('aria-expanded', String(open));
+  document.body.classList.toggle('docked', open);
+  setTimeout(redraw, 380);
+  if (S.d) render(S.d);
+  if (open) { S.toasts = []; if (S.d) renderActivity(S.d); else renderIdle(); if (A.tab === 'chat') { renderChat(true); $('chat-q').focus(); } }
+}
+function setTab(t) {
+  A.tab = t;
+  $('tab-chat').setAttribute('aria-selected', String(t === 'chat')); $('tab-feed').setAttribute('aria-selected', String(t === 'feed'));
+  $('pane-chat').hidden = t !== 'chat'; $('pane-feed').hidden = t !== 'feed';
+  if (t === 'chat') { renderChat(true); $('chat-q').focus(); }
+  if (S.d) renderActivity(S.d);
+}
+function openChat() { setTab('chat'); setOpen(true); }
+$('act-bar').onclick = () => setOpen(true);
+$('act-x').onclick = () => setOpen(false);
+$('tab-chat').onclick = () => setTab('chat');
+$('tab-feed').onclick = () => setTab('feed');
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && A.open) setOpen(false); });
+
+// ---------- render loop
+function renderOps(o) {
+  S.ops = o;
+  const last = o.history[o.history.length - 1] || o.production, pr = o.production;
+  const goodP = last.p95_ms < pr.slo_ms, goodE = last.error_rate_pct < pr.slo_error_pct;
+  $$('[data-k=ver]').forEach((e) => (e.textContent = pr.version));
+  $$('[data-k=p95]').forEach((e) => { e.innerHTML = `${last.p95_ms}<small>ms</small>`; e.className = 'mid ' + (goodP ? 'green' : 'red'); });
+  $$('[data-k=err]').forEach((e) => { e.innerHTML = `${last.error_rate_pct.toFixed(1)}<small>%</small>`; e.className = 'mid ' + (goodE ? 'green' : 'red'); });
+  $$('[data-k=canary]').forEach((e) => { e.innerHTML = pr.canary ? `${esc(pr.canary.version)}<small>on ${pr.canary.percent}%</small>` : '<span style="color:var(--faint)">none</span>'; });
+  renderProduction(o);
+  const w = o.worker;
+  $('sys-wk').className = w.online ? 'on' : 'off'; $('sys-wk').lastChild.textContent = w.online ? 'Worker' : 'Worker down';
+  $('sys-sl').hidden = !o.slack.enabled; $('sys-sl').className = o.slack.connected ? 'on' : 'off';
+  if (S.wasOnline === true && !w.online) {
+    S.resumed = false;
+    if (S.wid) S.events.push({ t: Date.now(), src: 'tp', title: 'Worker stopped', sub: S.crashStep ? `Killed during “${esc(S.crashStep)}”` : 'The worker process exited', tone: 'red' });
+  }
+  if (S.wasOnline === false && w.online && S.wid) {
+    S.resumed = true;
+    S.events.push({ t: Date.now(), src: 'tp', title: 'New worker took over', sub: S.crashStep ? `Resumed at “${esc(S.crashStep)}”. Finished checks were kept, not re-run.` : 'Temporal resumed the deploy.', tone: 'green' });
+  }
+  S.wasOnline = w.online;
+  renderWorker();
+  if (S.screen === 0) chart($('c0'));
+}
+function render(d) {
+  const p = d.progress; if (!p) return;
+  S.d = d;
+  go(screenFor(p));
+  renderPlan(d);
+  renderDecide(d);
+  if (S.screen === 3) renderRollout(d);
+  renderActivity(d);
+}
+function redraw() { chart($('c0')); if (S.d && S.screen === 3) renderRollout(S.d); }
+function follow(wid) {
+  if (S.wid !== wid) { const keep = { ops: S.ops, wasOnline: S.wasOnline }; S = blank(); Object.assign(S, keep); $('act-feed').dataset.sig = ''; }
+  S.wid = wid; store(KEY + '.wid', wid);
+  if (location.hash !== '#' + wid) history.replaceState(null, '', '#' + wid);
+  buildPlan();
+  if (S.screen < 1) go(1);
+}
+async function tick() {
+  try { renderOps(await api('/api/ops')); $('sys-rr').className = 'on'; } catch (e) { $('sys-rr').className = 'off'; }
+  if (S.wid) {
+    try { render(await api('/api/deploy/' + S.wid)); $('sys-tp').className = 'on'; }
+    catch (e) { if (/no workflow|not a deploy/i.test(e.message)) unfollow(); }
+  } else { $('sys-tp').className = 'on'; renderIdle(); }
+}
+function unfollow() {
+  store(KEY + '.wid', null);
+  history.replaceState(null, '', location.pathname + location.search);
+  const keep = { ops: S.ops, wasOnline: S.wasOnline }; S = blank(); Object.assign(S, keep);
+  $('d-rej').hidden = true; $('act-feed').dataset.sig = '';
+  go(0); renderIdle();
+}
+// Home ends any open deploy and keeps production as it is; "Reset demo" also puts production back and clears the chat.
+async function restart(full) {
+  await api('/api/reset', { method: 'POST', body: JSON.stringify({ keep_production: !full }) }).catch(() => {});
+  if (full) { C.chat = []; renderChat(); setOpen(false); }
+  unfollow(); tick();
+}
+$('reset').onclick = () => restart(true);
+$('home').onclick = (e) => { e.preventDefault(); restart(false); };
+$('nav-home').onclick = () => restart(false);
+$('nav-home').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); restart(false); } };
+
+buildPlan(); renderChat();
+const resume = location.hash.slice(1) || load(KEY + '.wid');
+if (resume) follow(resume); else { go(0); renderIdle(); }
+tick(); setInterval(tick, 1000);
+window.addEventListener('resize', redraw);
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "environment": "staging",
+  "soak_hours": 18,
+  "p95_ms": 298,
+  "error_rate_pct": 0.2,
+  "alerts": 0,
+  "migration_ran": true,
+  "notes": "Synthetic checkout runs every 5 minutes; all 216 passed."
+}
