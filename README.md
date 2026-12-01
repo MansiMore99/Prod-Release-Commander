@@ -11,7 +11,7 @@
 
 > *Tell it "deploy v3". It reads the release, briefs the approver in Slack, and rolls out only after a yes. Kill the worker halfway and it carries on from the step it was on.*
 
-<p align="center"><img src="assets/architecture.svg" width="900" alt="Architecture: you chat with a RocketRide agent, which starts a Temporal DeployWorkflow. Four agent checks run as Activities, a person approves in Slack, then a canary, a durable timer, 100% and an SLO check."/></p>
+<p align="center"><img src="assets/architecture.png" width="900" alt="You type deploy v3, a RocketRide agent checks the release, a person approves in Slack, production gets a canary then 100%, all inside one durable Temporal workflow."/></p>
 
 ---
 
